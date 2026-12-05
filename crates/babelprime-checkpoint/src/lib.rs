@@ -173,10 +173,7 @@ pub fn load_checkpoint<T: Serialize + DeserializeOwned>(
 }
 
 fn unique_tmp_path(path: &Path) -> PathBuf {
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_nanos())
-        .unwrap_or(0);
+    let nanos = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
     let pid = std::process::id();
     let mut s = path.as_os_str().to_os_string();
     s.push(format!(".{pid}.{nanos}.tmp"));
@@ -242,10 +239,7 @@ mod tests {
         let mut v = serde_json::to_value(&env).unwrap();
         v["state"]["step"] = json!(999);
         let tampered: CheckpointEnvelope<DummyState> = serde_json::from_value(v).unwrap();
-        assert!(matches!(
-            tampered.validate_integrity(),
-            Err(CheckpointError::Integrity { .. })
-        ));
+        assert!(matches!(tampered.validate_integrity(), Err(CheckpointError::Integrity { .. })));
     }
 
     #[test]
@@ -253,10 +247,7 @@ mod tests {
         let mut env = sample_env(1);
         env.schema_version = "9.9.9".into();
         env.integrity_hash = env.compute_hash().unwrap();
-        assert!(matches!(
-            env.validate_integrity(),
-            Err(CheckpointError::UnsupportedVersion(_))
-        ));
+        assert!(matches!(env.validate_integrity(), Err(CheckpointError::UnsupportedVersion(_))));
     }
 
     #[test]
@@ -283,10 +274,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("empty.ckpt");
         File::create(&path).unwrap();
-        assert!(matches!(
-            load_checkpoint::<DummyState>(&path),
-            Err(CheckpointError::Truncated)
-        ));
+        assert!(matches!(load_checkpoint::<DummyState>(&path), Err(CheckpointError::Truncated)));
     }
 
     #[test]
