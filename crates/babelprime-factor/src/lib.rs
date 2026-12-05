@@ -3,7 +3,9 @@
 use babelprime_arithmetic::{
     bit_length, gcd, mod_pow, parse_integer, perfect_power, ArithmeticError, CanonicalInteger,
 };
-use babelprime_checkpoint::{load_checkpoint, save_checkpoint, CheckpointConfig, CheckpointEnvelope};
+use babelprime_checkpoint::{
+    load_checkpoint, save_checkpoint, CheckpointConfig, CheckpointEnvelope,
+};
 use babelprime_ecm::{ecm_stage1, EcmCheckpointState, EcmOutcome, EcmParams};
 use babelprime_primality::{miller_rabin, PrimalityStatus};
 use num_bigint::BigUint;
@@ -615,8 +617,14 @@ fn load_job_checkpoint(
 ) -> Result<CheckpointEnvelope<FactorJobCheckpointState>, FactorError> {
     let env: CheckpointEnvelope<FactorJobCheckpointState> =
         load_checkpoint(path).map_err(|e| FactorError::InvalidInput(e.to_string()))?;
-    env.validate_for_job(input, &config.config_hash(), config.seed, "factor_job", ALGORITHM_VERSION)
-        .map_err(|e| FactorError::InvalidInput(e.to_string()))?;
+    env.validate_for_job(
+        input,
+        &config.config_hash(),
+        config.seed,
+        "factor_job",
+        ALGORITHM_VERSION,
+    )
+    .map_err(|e| FactorError::InvalidInput(e.to_string()))?;
     Ok(env)
 }
 
@@ -637,7 +645,7 @@ fn finalize(
             primality: ev.status,
         });
     }
-    discovered.sort_by(|a, b| a.prime.cmp(&b.prime));
+    discovered.sort_by(|a, b| a.prime.0.cmp(&b.prime.0));
 
     let remaining_cofactor = if st.remaining > BigUint::one() {
         Some(CanonicalInteger::from_biguint(&st.remaining))
@@ -653,10 +661,11 @@ fn finalize(
         Completeness::Incomplete
     };
 
-    let primality_status = if completeness == Completeness::Complete && discovered.len() == 1 && discovered[0].exponent == 1 {
+    let primality_status = if completeness == Completeness::Complete
+        && discovered.len() == 1
+        && discovered[0].exponent == 1
+    {
         discovered[0].primality.clone()
-    } else if completeness == Completeness::Complete {
-        PrimalityStatus::Composite
     } else {
         PrimalityStatus::Composite
     };
