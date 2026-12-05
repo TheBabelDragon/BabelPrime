@@ -104,7 +104,7 @@ fn main() {
                 }
             }
         }
-        Commandss::Verify { file } => {
+        Commands::Verify { file } => {
             let data = if let Some(path) = file {
                 std::fs::read_to_string(path).unwrap_or_else(|e| {
                     eprintln!("error: {e}");
