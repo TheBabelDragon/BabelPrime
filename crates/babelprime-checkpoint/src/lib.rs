@@ -114,19 +114,19 @@ impl<T: Serialize + DeserializeOwned> CheckpointEnvelope<T> {
     ) -> Result<(), CheckpointError> {
         self.validate_integrity()?;
         if self.input_integer != input_integer {
-            return Err(CheckpointError::Mismatch("input mismatch".to_string()));
+            return Err(CheckpointError::Mismatch("input mismatch".into()));
         }
         if self.config_hash != config_hash {
-            return Err(CheckpointError::Mismatch("config_hash mismatch".to_string()));
+            return Err(CheckpointError::Mismatch("config_hash mismatch".into()));
         }
         if self.seed != seed {
-            return Err(CheckpointError::Mismatch("seed mismatch".to_string()));
+            return Err(CheckpointError::Mismatch("seed mismatch".into()));
         }
         if self.algorithm != algorithm {
-            return Err(CheckpointError::Mismatch("algorithm mismatch".to_string()));
+            return Err(CheckpointError::Mismatch("algorithm mismatch".into()));
         }
         if self.algorithm_version != algorithm_version {
-            return Err(CheckpointError::Mismatch("algorithm_version mismatch".to_string()));
+            return Err(CheckpointError::Mismatch("algorithm_version mismatch".into()));
         }
         Ok(())
     }
@@ -188,10 +188,7 @@ pub struct CheckpointConfig {
 
 impl CheckpointConfig {
     pub fn new(path: impl Into<PathBuf>) -> Self {
-        Self {
-            path: path.into(),
-            interval_ops: 50_000,
-        }
+        Self { path: path.into(), interval_ops: 50_000 }
     }
 }
 
@@ -214,10 +211,7 @@ mod tests {
             42,
             step * 10,
             "dummy",
-            DummyState {
-                step,
-                label: "ok".into(),
-            },
+            DummyState { step, label: "ok".into() },
         )
         .unwrap()
     }
