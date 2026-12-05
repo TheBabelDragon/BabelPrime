@@ -57,11 +57,7 @@ impl EcmParams {
 pub enum EcmOutcome {
     Factor(BigUint),
     NoFactor { curves_tried: u32, operations: u64 },
-    Interrupted {
-        reason: InterruptReason,
-        operations: u64,
-        curves_tried: u32,
-    },
+    Interrupted { reason: InterruptReason, operations: u64, curves_tried: u32 },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,10 +134,7 @@ impl<'a> MontCurve<'a> {
             (&t * &t) % self.n
         };
         *ops += 8;
-        Point {
-            x: (&pmq.z * &upv2) % self.n,
-            z: (&pmq.x * &umv2) % self.n,
-        }
+        Point { x: (&pmq.z * &upv2) % self.n, z: (&pmq.x * &umv2) % self.n }
     }
 
     fn scalar_mul(&self, p: &Point, k: &BigUint, ops: &mut u64) -> Point {
@@ -174,11 +167,7 @@ fn mod_sub(a: &BigUint, b: &BigUint, n: &BigUint) -> BigUint {
     }
 }
 
-fn suyama_curve(
-    sigma: &BigUint,
-    n: &BigUint,
-    ops: &mut u64,
-) -> Result<(BigUint, Point), EcmError> {
+fn suyama_curve(sigma: &BigUint, n: &BigUint, ops: &mut u64) -> Result<(BigUint, Point), EcmError> {
     let sigma2 = (sigma * sigma) % n;
     *ops += 1;
     let u = mod_sub(&sigma2, &BigUint::from(5u32), n);
@@ -359,10 +348,7 @@ pub fn ecm_stage1(
             }
         }
     }
-    Ok(EcmOutcome::NoFactor {
-        curves_tried: state.curves_completed,
-        operations: ops,
-    })
+    Ok(EcmOutcome::NoFactor { curves_tried: state.curves_completed, operations: ops })
 }
 
 pub fn try_ecm_factor(
@@ -371,17 +357,7 @@ pub fn try_ecm_factor(
     op_budget: u64,
     timeout: Option<Duration>,
 ) -> Result<Option<BigUint>, EcmError> {
-    match ecm_stage1(
-        n,
-        params,
-        op_budget,
-        timeout,
-        None,
-        None,
-        0,
-        &n.to_str_radix(10),
-        "none",
-    )? {
+    match ecm_stage1(n, params, op_budget, timeout, None, None, 0, &n.to_str_radix(10), "none")? {
         EcmOutcome::Factor(f) => Ok(Some(f)),
         _ => Ok(None),
     }
