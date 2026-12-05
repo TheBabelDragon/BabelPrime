@@ -6,12 +6,13 @@ pub use babelprime_checkpoint::{
     CHECKPOINT_SCHEMA_VERSION,
 };
 pub use babelprime_ecm::{
-    ecm_stage1, try_ecm_factor, EcmCheckpointState, EcmError, EcmOutcome, EcmParams, ECM_ALGORITHM_ID,
+    ecm_stage1, try_ecm_factor, EcmCheckpointState, EcmError, EcmOutcome, EcmParams,
+    ECM_ALGORITHM_ID,
 };
 pub use babelprime_factor::{
-    factorize, factorize_str, future, Completeness, ExecutionMetadata, FactorError, FactorJobConfig,
-    FactorPower, FactorizationResult, ReproducibilityMetadata, VerificationStatus, ALGORITHM_VERSION,
-    SCHEMA_VERSION,
+    factorize, factorize_str, future, Completeness, ExecutionMetadata, FactorError,
+    FactorJobConfig, FactorPower, FactorizationResult, ReproducibilityMetadata, VerificationStatus,
+    ALGORITHM_VERSION, SCHEMA_VERSION,
 };
 pub use babelprime_primality::{
     is_probable_prime, miller_rabin, test_primality_str, PrimalityError, PrimalityEvidence,
