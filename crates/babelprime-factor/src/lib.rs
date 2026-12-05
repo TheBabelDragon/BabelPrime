@@ -1057,16 +1057,10 @@ mod tests {
         if full.completeness == Completeness::Complete {
             assert_eq!(factors_product(&full), n);
             assert_eq!(factors_product(&resumed), n);
-            let mut fa: Vec<_> = full
-                .discovered_factors
-                .iter()
-                .map(|f| (f.prime.0.clone(), f.exponent))
-                .collect();
-            let mut fb: Vec<_> = resumed
-                .discovered_factors
-                .iter()
-                .map(|f| (f.prime.0.clone(), f.exponent))
-                .collect();
+            let mut fa: Vec<_> =
+                full.discovered_factors.iter().map(|f| (f.prime.0.clone(), f.exponent)).collect();
+            let mut fb: Vec<_> =
+                resumed.discovered_factors.iter().map(|f| (f.prime.0.clone(), f.exponent)).collect();
             fa.sort();
             fb.sort();
             assert_eq!(fa, fb);
