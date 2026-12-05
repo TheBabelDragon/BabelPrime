@@ -355,26 +355,16 @@ fn decompose(
         _ => {}
     }
 
-    if let Some(f) = trial(
-        &st.remaining,
-        config.trial_bound,
-        &mut st.ops,
-        config,
-        deadline,
-    )? {
+    if let Some(f) = trial(&st.remaining, config.trial_bound, &mut st.ops, config, deadline)? {
         st.record("trial_division");
         divide_out(st, &f, config, deadline)?;
         return decompose(st, config, deadline, None);
     }
 
     if config.enable_rho {
-        if let Some(f) = rho(
-            &st.remaining,
-            config.seed.wrapping_add(st.ops),
-            &mut st.ops,
-            config,
-            deadline,
-        )? {
+        if let Some(f) =
+            rho(&st.remaining, config.seed.wrapping_add(st.ops), &mut st.ops, config, deadline)?
+        {
             st.record("pollard_rho");
             divide_out(st, &f, config, deadline)?;
             return decompose(st, config, deadline, None);
@@ -578,9 +568,7 @@ fn run_ecm(
     match outcome {
         EcmOutcome::Factor(f) => {
             if f <= BigUint::one() || f >= st.remaining || &st.remaining % &f != BigUint::zero() {
-                return Err(FactorError::InvalidInput(
-                    "ECM returned invalid factor".into(),
-                ));
+                return Err(FactorError::InvalidInput("ECM returned invalid factor".into()));
             }
             Ok(Some(f))
         }
@@ -604,10 +592,7 @@ pub fn save_job_checkpoint(
 ) -> Result<(), FactorError> {
     let state = FactorJobCheckpointState {
         remaining: remaining.to_str_radix(10),
-        factors: factors
-            .iter()
-            .map(|(p, e)| (p.to_str_radix(10), *e))
-            .collect(),
+        factors: factors.iter().map(|(p, e)| (p.to_str_radix(10), *e)).collect(),
         algorithms_used: algorithms_used.to_vec(),
         ecm,
     };
@@ -656,11 +641,7 @@ fn finalize(
             let status = miller_rabin(&p, config.mr_rounds, config.seed)
                 .map(|ev| ev.status)
                 .unwrap_or(PrimalityStatus::Composite);
-            FactorPower {
-                prime: CanonicalInteger::from_biguint(p),
-                exponent: e,
-                primality: status,
-            }
+            FactorPower { prime: CanonicalInteger::from_biguint(p), exponent: e, primality: status }
         })
         .collect();
     discovered.sort_by(|a, b| a.prime.0.cmp(&b.prime.0));
@@ -746,10 +727,7 @@ mod tests {
 
     #[test]
     fn zero_mr_rounds_rejected() {
-        let cfg = FactorJobConfig {
-            mr_rounds: 0,
-            ..Default::default()
-        };
+        let cfg = FactorJobConfig { mr_rounds: 0, ..Default::default() };
         assert!(factorize(&15u32.into(), &cfg).is_err());
     }
 
@@ -759,10 +737,7 @@ mod tests {
         let b = FactorJobConfig::default();
         assert_eq!(a.config_hash(), b.config_hash());
         assert_eq!(a.config_hash().len(), 64);
-        let c = FactorJobConfig {
-            seed: 99,
-            ..Default::default()
-        };
+        let c = FactorJobConfig { seed: 99, ..Default::default() };
         assert_ne!(a.config_hash(), c.config_hash());
     }
 
@@ -780,26 +755,15 @@ mod tests {
         let n = BigUint::from(143u32);
         let res = factorize(&n, &cfg).unwrap();
         if res.completeness == Completeness::Complete {
-            assert!(res
-                .execution_metadata
-                .algorithms_used
-                .iter()
-                .any(|a| a == "ecm_stage1"));
+            assert!(res.execution_metadata.algorithms_used.iter().any(|a| a == "ecm_stage1"));
         }
     }
 
     #[test]
     fn ecm_disabled_not_in_algorithms() {
-        let cfg = FactorJobConfig {
-            enable_ecm: false,
-            ..Default::default()
-        };
+        let cfg = FactorJobConfig { enable_ecm: false, ..Default::default() };
         let res = factorize(&15u32.into(), &cfg).unwrap();
-        assert!(!res
-            .execution_metadata
-            .algorithms_used
-            .iter()
-            .any(|a| a.contains("ecm")));
+        assert!(!res.execution_metadata.algorithms_used.iter().any(|a| a.contains("ecm")));
     }
 
     #[test]
