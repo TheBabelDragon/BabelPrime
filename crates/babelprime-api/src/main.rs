@@ -7,7 +7,11 @@ use std::path::PathBuf;
 use std::process;
 
 #[derive(Parser)]
-#[command(name = "babelprime", version = VERSION, about = "Arbitrary-precision factorization and primality engine")]
+#[command(
+    name = "babelprime",
+    version = VERSION,
+    about = "Arbitrary-precision factorization and primality engine"
+)]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
@@ -15,46 +19,44 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Commands {
-    /// Factor an integer (decimal or 0x hex). Output is JSON
+    /// Factor an integer (decimal or 0x hex). Output is JSON.
     Factor {
-        /// Integer to factor
         input: String,
-        /// Deterministic RNG seed
         #[arg(long, default_value_t = 0xB4B31)]
         seed: u64,
-        /// Wall-clock timeout in milliseconds (0 = unlimited)
         #[arg(long, default_value_t = 30_000)]
         timeout_ms: u64,
-        /// Enable ECM Stage 1
+        #[arg(long, default_value_t = 10_000_000)]
+        budget: u64,
+        #[arg(long, default_value_t = 16)]
+        mr_rounds: u32,
         #[arg(long, default_value_t = true)]
         ecm: bool,
-        /// Disable ECM
+        #[arg(long, default_value_t = 2000)]
+        ecm_b1: u64,
+        #[arg(long, default_value_t = 20)]
+        ecm_curves: u32,
+        /// Write job checkpoint to this path on interruption (curve-boundary).
         #[arg(long)]
-        no_ecm: bool,
-        /// Write checkpoint path
+        checkpoint: Option<String>,
+        /// Resume from this checkpoint path (required to validate; no silent fresh start).
         #[arg(long)]
-        checkpoint: Option<PathBuf>,
-        /// Resume from checkpoint path
-        #[arg(long)]
-        resume: Option<PathBuf>,
+        resume: Option<String>,
     },
-    /// Test primality (Miller–Rabin). Output is JSON
+    /// Test primality (Miller–Rabin). Output is JSON.
     Primality {
-        /// Integer to test
         input: String,
-        /// Miller–Rabin rounds
         #[arg(long, default_value_t = 16)]
         rounds: u32,
-        /// Deterministic RNG seed
-        #[arg(long, default_value_t = 42)]
+        #[arg(long, default_value_t = 0xB4B31)]
         seed: u64,
     },
-    /// Verify a factorization JSON result (stdin or file)
+    /// Verify a factorization JSON result (stdin or file).
     Verify {
-        /// Path to JSON file (default: stdin)
-        file: Option<PathBuf>,
+        #[arg(long)]
+        file: Option<String>,
     },
-    /// Print version and capability summary
+    /// Print version and capability summary.
     Info,
 }
 
@@ -65,21 +67,27 @@ fn main() {
             input,
             seed,
             timeout_ms,
+            budget,
+            mr_rounds,
             ecm,
-            no_ecm,
+            ecm_b1,
+            ecm_curves,
             checkpoint,
             resume,
         } => {
-            let enable_ecm = if no_ecm { false } else { ecm };
-            let cfg = FactorJobConfig {
+            let config = FactorJobConfig {
                 seed,
-                timeout_ms: if timeout_ms == 0 { None } else { Some(timeout_ms) },
-                enable_ecm,
-                checkpoint_path: checkpoint,
-                resume_path: resume,
+                timeout_ms,
+                operation_budget: budget,
+                mr_rounds,
+                enable_ecm: ecm,
+                ecm_b1,
+                ecm_max_curves: ecm_curves,
+                checkpoint_path: checkpoint.map(PathBuf::from),
+                resume_path: resume.map(PathBuf::from),
                 ..Default::default()
             };
-            match factor_to_json(&input, &cfg) {
+            match factor_to_json(&input, Some(config)) {
                 Ok(out) => println!("{out}"),
                 Err(e) => {
                     eprintln!("error: {e}");
@@ -96,32 +104,36 @@ fn main() {
                 }
             }
         }
-        Commands::Verify { file } => {
+        Commandss::Verify { file } => {
             let data = if let Some(path) = file {
                 std::fs::read_to_string(path).unwrap_or_else(|e| {
-                    eprintln!("error reading file: {e}");
+                    eprintln!("error: {e}");
                     process::exit(1);
                 })
             } else {
                 let mut buf = String::new();
                 io::stdin().read_to_string(&mut buf).unwrap_or_else(|e| {
-                    eprintln!("error reading stdin: {e}");
+                    eprintln!("error: {e}");
                     process::exit(1);
                 });
                 buf
             };
             match verify_json(&data) {
-                Ok(out) => println!("{out}"),
+                Ok(v) => {
+                    println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                }
                 Err(e) => {
-                    eprintln!("error: {e}");
+                    eprintln!("verification failed: {e}");
                     process::exit(1);
                 }
             }
         }
         Commands::Info => {
-            println!("babelprime {VERSION}");
+            println!("BabelPrime {VERSION}");
             println!("schema_version: 0.1.0");
-            println!("operational: trial_division, miller_rabin, ecm_stage1");
+            println!(
+                "algorithms: trial_division, perfect_power, miller_rabin, pollard_rho, pollard_p1, ecm_stage1"
+            );
             println!(
                 "future (not operational): ecm_stage2, quadratic_sieve, gnfs, quantum_order_finding"
             );
