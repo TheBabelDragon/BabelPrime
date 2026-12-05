@@ -37,31 +37,19 @@ pub struct EcmParams {
 
 impl Default for EcmParams {
     fn default() -> Self {
-        Self {
-            b1: 2_000,
-            max_curves: 20,
-            seed: 0xEC11,
-        }
+        Self { b1: 2_000, max_curves: 20, seed: 0xEC11 }
     }
 }
 
 impl EcmParams {
     pub fn small() -> Self {
-        Self {
-            b1: 500,
-            max_curves: 10,
-            seed: 0xEC11,
-        }
+        Self { b1: 500, max_curves: 10, seed: 0xEC11 }
     }
     pub fn medium() -> Self {
         Self::default()
     }
     pub fn large() -> Self {
-        Self {
-            b1: 10_000,
-            max_curves: 50,
-            seed: 0xEC11,
-        }
+        Self { b1: 10_000, max_curves: 50, seed: 0xEC11 }
     }
 }
 
@@ -99,10 +87,7 @@ struct Point {
 
 impl Point {
     fn infinity() -> Self {
-        Self {
-            x: BigUint::zero(),
-            z: BigUint::zero(),
-        }
+        Self { x: BigUint::zero(), z: BigUint::zero() }
     }
     fn is_infinity(&self) -> bool {
         self.z.is_zero()
@@ -415,14 +400,8 @@ mod tests {
     #[test]
     fn mont_double_matches_scalar_two() {
         let n = BigUint::from(97u32);
-        let curve = MontCurve {
-            n: &n,
-            a24: BigUint::from(3u32),
-        };
-        let p = Point {
-            x: BigUint::from(5u32),
-            z: BigUint::one(),
-        };
+        let curve = MontCurve { n: &n, a24: BigUint::from(3u32) };
+        let p = Point { x: BigUint::from(5u32), z: BigUint::one() };
         let mut ops = 0;
         let d = curve.double(&p, &mut ops);
         let s = curve.scalar_mul(&p, &BigUint::from(2u32), &mut ops);
@@ -432,11 +411,7 @@ mod tests {
     #[test]
     fn ecm_valid_factor_or_none_for_143() {
         let n = BigUint::from(143u32);
-        let params = EcmParams {
-            b1: 50,
-            max_curves: 25,
-            seed: 1,
-        };
+        let params = EcmParams { b1: 50, max_curves: 25, seed: 1 };
         if let Ok(Some(f)) = try_ecm_factor(&n, &params, 1_000_000, None) {
             assert!(f > BigUint::one() && f < n);
             assert!(&n % &f == BigUint::zero());
@@ -446,11 +421,7 @@ mod tests {
     #[test]
     fn ecm_prime_no_factor() {
         let n = BigUint::from(97u32);
-        let params = EcmParams {
-            b1: 50,
-            max_curves: 5,
-            seed: 1,
-        };
+        let params = EcmParams { b1: 50, max_curves: 5, seed: 1 };
         let out = ecm_stage1(&n, &params, 500_000, None, None, None, 0, "97", "h").unwrap();
         assert!(!matches!(out, EcmOutcome::Factor(_)));
     }
@@ -458,17 +429,10 @@ mod tests {
     #[test]
     fn ecm_budget_interrupt() {
         let n = BigUint::from(455839u32);
-        let params = EcmParams {
-            b1: 5000,
-            max_curves: 100,
-            seed: 1,
-        };
+        let params = EcmParams { b1: 5000, max_curves: 100, seed: 1 };
         let out = ecm_stage1(&n, &params, 50, None, None, None, 0, "455839", "h").unwrap();
         match out {
-            EcmOutcome::Interrupted {
-                reason: InterruptReason::BudgetExhausted,
-                ..
-            }
+            EcmOutcome::Interrupted { reason: InterruptReason::BudgetExhausted, .. }
             | EcmOutcome::Factor(_) => {}
             other => panic!("{other:?}"),
         }
@@ -477,42 +441,15 @@ mod tests {
     #[test]
     fn checkpoint_resume_parity() {
         let n = BigUint::from(455839u32);
-        let params = EcmParams {
-            b1: 100,
-            max_curves: 25,
-            seed: 11,
-        };
-        let full = ecm_stage1(
-            &n,
-            &params,
-            10_000_000,
-            None,
-            None,
-            None,
-            0,
-            "455839",
-            "cfghash",
-        )
-        .unwrap();
+        let params = EcmParams { b1: 100, max_curves: 25, seed: 11 };
+        let full =
+            ecm_stage1(&n, &params, 10_000_000, None, None, None, 0, "455839", "cfghash").unwrap();
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("ecm.ckpt");
-        let cfg = CheckpointConfig {
-            path: path.clone(),
-            interval_ops: 1,
-        };
-        let _interrupted = ecm_stage1(
-            &n,
-            &params,
-            80,
-            None,
-            Some(&cfg),
-            None,
-            0,
-            "455839",
-            "cfghash",
-        )
-        .unwrap();
+        let cfg = CheckpointConfig { path: path.clone(), interval_ops: 1 };
+        let _interrupted =
+            ecm_stage1(&n, &params, 80, None, Some(&cfg), None, 0, "455839", "cfghash").unwrap();
 
         if path.exists() {
             let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
