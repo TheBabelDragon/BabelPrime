@@ -664,7 +664,10 @@ fn finalize(
         Completeness::Incomplete
     };
 
-    let input_primality = if completeness == Completeness::Complete && discovered.len() == 1 && discovered[0].exponent == 1 {
+    let input_primality = if completeness == Completeness::Complete
+        && discovered.len() == 1
+        && discovered[0].exponent == 1
+    {
         discovered[0].primality.clone()
     } else if completeness == Completeness::Complete {
         PrimalityStatus::Composite
@@ -728,10 +731,7 @@ mod tests {
 
     #[test]
     fn zero_mr_rounds_rejected() {
-        let cfg = FactorJobConfig {
-            mr_rounds: 0,
-            ..Default::default()
-        };
+        let cfg = FactorJobConfig { mr_rounds: 0, ..Default::default() };
         assert!(factorize(&15u32.into(), &cfg).is_err());
     }
 
@@ -741,10 +741,7 @@ mod tests {
         let b = FactorJobConfig::default();
         assert_eq!(a.config_hash(), b.config_hash());
         assert_eq!(a.config_hash().len(), 64);
-        let c = FactorJobConfig {
-            seed: 99,
-            ..Default::default()
-        };
+        let c = FactorJobConfig { seed: 99, ..Default::default() };
         assert_ne!(a.config_hash(), c.config_hash());
     }
 
@@ -762,26 +759,15 @@ mod tests {
         let n = BigUint::from(143u32);
         let res = factorize(&n, &cfg).unwrap();
         if res.completeness == Completeness::Complete {
-            assert!(res
-                .execution_metadata
-                .algorithms_used
-                .iter()
-                .any(|a| a == "ecm_stage1"));
+            assert!(res.execution_metadata.algorithms_used.iter().any(|a| a == "ecm_stage1"));
         }
     }
 
     #[test]
     fn ecm_disabled_not_in_algorithms() {
-        let cfg = FactorJobConfig {
-            enable_ecm: false,
-            ..Default::default()
-        };
+        let cfg = FactorJobConfig { enable_ecm: false, ..Default::default() };
         let res = factorize(&15u32.into(), &cfg).unwrap();
-        assert!(!res
-            .execution_metadata
-            .algorithms_used
-            .iter()
-            .any(|a| a.contains("ecm")));
+        assert!(!res.execution_metadata.algorithms_used.iter().any(|a| a.contains("ecm")));
     }
 
     #[test]
