@@ -343,7 +343,7 @@ pub fn ecm_stage1(
         state.next_curve += 1;
         state.curves_completed += 1;
         if let Some(cfg) = checkpoint {
-            if ops > 0 && ops.is_multiple_of(cfg.interval_ops) {
+            if ops > 0 && ops % cfg.interval_ops == 0 {
                 write_ckpt(&state, ops)?;
             }
         }
