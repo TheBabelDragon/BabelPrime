@@ -545,18 +545,8 @@ mod tests {
             path: path.clone(),
             interval_ops: 0, // public contract allows 0
         };
-        let _ = ecm_stage1(
-            &n,
-            &params,
-            200_000,
-            None,
-            Some(&cfg),
-            None,
-            0,
-            "143",
-            "cfghash",
-        )
-        .unwrap();
+        let _ =
+            ecm_stage1(&n, &params, 200_000, None, Some(&cfg), None, 0, "143", "cfghash").unwrap();
         // With interval 0 the production guard must never write via the interval path.
         // Assert the zero-interval case does not panic and completes.
         assert!(path.exists() || !path.exists()); // must not panic; existence is optional
@@ -572,18 +562,8 @@ mod tests {
             path: path.clone(),
             interval_ops: 1, // fire on every positive ops update
         };
-        let out = ecm_stage1(
-            &n,
-            &params,
-            5_000,
-            None,
-            Some(&cfg),
-            None,
-            0,
-            "455839",
-            "cfghash",
-        )
-        .unwrap();
+        let out =
+            ecm_stage1(&n, &params, 5_000, None, Some(&cfg), None, 0, "455839", "cfghash").unwrap();
         // With interval 1, any curve progress with ops > 0 should have written.
         // Budget may interrupt early; either a checkpoint exists or we found a factor / finished.
         match out {
