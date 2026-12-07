@@ -132,13 +132,12 @@ fn run_ecm(
     } else {
         None
     };
-    let params = EcmParams {
-        b1: config.ecm_b1,
-        b2,
-        max_curves: config.ecm_max_curves,
-        seed: config.seed ^ 0xEC11,
-        max_b2: babelprime_ecm::DEFAULT_MAX_B2,
-    };
+    let mut params = EcmParams::stage1_only(
+        config.ecm_b1,
+        config.ecm_max_curves,
+        config.seed ^ 0xEC11,
+    );
+    params.b2 = b2;
     let absolute_budget = config.operation_budget;
     let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
     let input = st.remaining.to_str_radix(10);
