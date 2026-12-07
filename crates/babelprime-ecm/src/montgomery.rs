@@ -12,10 +12,7 @@ pub(crate) struct Point {
 
 impl Point {
     pub fn infinity() -> Self {
-        Self {
-            x: BigUint::zero(),
-            z: BigUint::zero(),
-        }
+        Self { x: BigUint::zero(), z: BigUint::zero() }
     }
     pub fn is_infinity(&self) -> bool {
         self.z.is_zero()
@@ -78,10 +75,7 @@ impl<'a> MontCurve<'a> {
             (&t * &t) % self.n
         };
         *ops += 8;
-        Point {
-            x: (&pmq.z * &upv2) % self.n,
-            z: (&pmq.x * &umv2) % self.n,
-        }
+        Point { x: (&pmq.z * &upv2) % self.n, z: (&pmq.x * &umv2) % self.n }
     }
 
     #[allow(dead_code)]
