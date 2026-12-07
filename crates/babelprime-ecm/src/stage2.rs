@@ -128,9 +128,7 @@ pub(crate) fn ecm_stage2(
             }
             (None, None, None, None, None) => None,
             _ => {
-                return Ok(Err(EcmOutcome::InvalidConfig(
-                    "stage2 incomplete ladder state".into(),
-                )));
+                return Ok(Err(EcmOutcome::InvalidConfig("stage2 incomplete ladder state".into())));
             }
         };
         (s2.next_prime, acc, batch, ladder)
@@ -195,7 +193,17 @@ pub(crate) fn ecm_stage2(
         if let Some(cfg) = ctx.checkpoint {
             if *ops > 0 && cfg.interval_ops != 0 && ops.is_multiple_of(cfg.interval_ops) {
                 let s2 = make_s2_state(
-                    ctx, curve_index, curve_seed, a24, q, next_prime, b1, b2, &acc, &batch, *ops,
+                    ctx,
+                    curve_index,
+                    curve_seed,
+                    a24,
+                    q,
+                    next_prime,
+                    b1,
+                    b2,
+                    &acc,
+                    &batch,
+                    *ops,
                     None,
                 );
                 let mut st = base_state.clone();
