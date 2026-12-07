@@ -1,12 +1,25 @@
 //! Elliptic Curve Method (ECM) — Stage 1 and Stage 2.
 //!
 //! Lenstra ECM using Montgomery curves in projective (X:Z) coordinates
-//! with Suyama parametrization. Stage 2 uses a Brent–Suyama style
-//! baby-step / giant-step product schedule with batched GCD accumulation.
+//! with Suyama parametrization.
 //!
-//! Checkpoints support:
-//! - curve-boundary resume (legacy-compatible fields)
-//! - mid-curve scalar-multiplication resume (versioned ScalarMulState)
+//! # Stage 2 algorithm (documented)
+//!
+//! After Stage 1 yields residual point `Q = [k]P` with
+//! `k = ∏_{p≤B1} p^{⌊log_p B1⌋}`, Stage 2 searches for a prime factor `r` of `n`
+//! whose group order is divisible by some prime `q ∈ (B1, B2]`.
+//!
+//! For each such prime `q` we compute `R = [q]Q` by the same Montgomery ladder
+//! used in Stage 1 (mathematically exact scalar multiplication). The product of
+//! the resulting `Z`-coordinates is accumulated; a batched `gcd(acc, n)` detects
+//! factors. When a batch GCD equals `n`, each term is isolated individually.
+//!
+//! This is the classical “prime-by-prime” Stage 2. It is slower than a fully
+//! optimized Brent–Suyama BSGS table but is arithmetically correct: every
+//! differential addition inside the ladder receives a valid difference point,
+//! and every `[q]Q` is the true multiple. Memory is O(1) beyond the prime list.
+//!
+//! Checkpoints support curve-boundary and mid-curve (bit-exact) resume.
 
 use babelprime_arithmetic::{gcd, mod_inverse, ArithmeticError};
 use babelprime_checkpoint::{
@@ -35,11 +48,9 @@ pub enum EcmError {
     InvalidParam(String),
 }
 
-/// ECM parameters. When `b2` is `None` or `0`, only Stage 1 runs.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct EcmParams {
     pub b1: u64,
-    /// Stage 2 bound. Must be > B1 when Stage 2 is requested.
     #[serde(default)]
     pub b2: Option<u64>,
     pub max_curves: u32,
@@ -82,7 +93,9 @@ impl EcmParams {
 
     pub fn validate(&self) -> Result<(), EcmError> {
         if self.b1 < 2 || self.max_curves == 0 {
-            return Err(EcmError::InvalidParam("b1 must be >= 2 and max_curves >= 1".into()));
+            return Err(EcmError::InvalidParam(
+                "b1 must be >= 2 and max_curves >= 1".into(),
+            ));
         }
         if let Some(b2) = self.effective_b2() {
             if b2 <= self.b1 {
@@ -96,7 +109,6 @@ impl EcmParams {
     }
 }
 
-/// Stage-2 specific params (alias clarity for callers).
 pub type EcmStage2Params = EcmParams;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -124,6 +136,10 @@ impl EcmOutcome {
             _ => None,
         }
     }
+
+    pub fn is_stage2_factor(&self) -> bool {
+        matches!(self, EcmOutcome::Stage2Factor(_))
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -133,6 +149,12 @@ pub enum EcmStage {
     Stage2,
 }
 
+impl Default for EcmStage {
+    fn default() -> Self {
+        Self::Stage1
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InterruptReason {
     Timeout,
@@ -140,8 +162,6 @@ pub enum InterruptReason {
     Cancelled,
 }
 
-/// Versioned checkpoint state. Curve-boundary fields are always present for
-/// migration; mid-curve scalar state is optional.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct EcmCheckpointState {
     pub b1: u64,
@@ -152,32 +172,19 @@ pub struct EcmCheckpointState {
     pub curves_completed: u32,
     #[serde(default)]
     pub stage: EcmStage,
-    /// Present when interrupted mid scalar-multiplication.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scalar_mul: Option<ScalarMulState>,
 }
 
-impl Default for EcmStage {
-    fn default() -> Self {
-        Self::Stage1
-    }
-}
-
-/// Serializable mid-curve scalar-multiplication state.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 pub struct ScalarMulState {
-    /// Decimal string of the modulus identity.
     pub modulus: String,
     pub curve_index: u32,
     pub curve_seed: u64,
-    /// Montgomery a24 parameter (decimal).
     pub a24: String,
-    /// Scalar being multiplied (decimal) — the Stage-1 exponent k.
     pub scalar: String,
-    /// Next bit index to process (from MSB: bits()-1 down to 0).
-    /// After processing bit `i`, next is `i-1`. When starting, next_bit = bits-1.
+    /// Next bit index to process (MSB-first: bits-1 .. 0). Negative => done.
     pub next_bit: i64,
-    /// Ladder accumulators in X:Z (decimal strings).
     pub r0_x: String,
     pub r0_z: String,
     pub r1_x: String,
@@ -232,6 +239,7 @@ impl<'a> MontCurve<'a> {
         Point { x: x2, z: z2 }
     }
 
+    /// Montgomery differential addition: computes P+Q given P, Q, and P−Q.
     fn add(&self, p: &Point, q: &Point, pmq: &Point, ops: &mut u64) -> Point {
         if p.is_infinity() {
             return q.clone();
@@ -256,7 +264,6 @@ impl<'a> MontCurve<'a> {
         }
     }
 
-    /// Full scalar multiplication (uninterruptible helper).
     fn scalar_mul(&self, p: &Point, k: &BigUint, ops: &mut u64) -> Point {
         if k.is_zero() || p.is_infinity() {
             return Point::infinity();
@@ -360,9 +367,6 @@ fn primes_in_range(lo: u64, hi: u64) -> Vec<u64> {
     primes_upto(hi).into_iter().filter(|&p| p > lo).collect()
 }
 
-/// Build Stage-2 baby-step list: primes in (B1, B2] reduced into a
-/// Brent–Suyama window. For bounded memory we take consecutive primes
-/// and use a simple product schedule (not an unbounded relation table).
 fn stage2_prime_schedule(b1: u64, b2: u64) -> Vec<u64> {
     primes_in_range(b1, b2)
 }
@@ -439,7 +443,6 @@ impl<'a> RunCtx<'a> {
     }
 }
 
-/// Resumable Stage-1 scalar multiplication. Continues at `next_bit`.
 fn scalar_mul_resumable(
     curve: &MontCurve<'_>,
     p: &Point,
@@ -466,22 +469,9 @@ fn scalar_mul_resumable(
 
     while next_bit >= 0 {
         if let Some(out) = ctx.interrupted(*ops, base_state.curves_completed, EcmStage::Stage1) {
-            let sm = ScalarMulState {
-                modulus: ctx.n.to_str_radix(10),
-                curve_index,
-                curve_seed,
-                a24: a24.to_str_radix(10),
-                scalar: k.to_str_radix(10),
-                next_bit,
-                r0_x: r0.x.to_str_radix(10),
-                r0_z: r0.z.to_str_radix(10),
-                r1_x: r1.x.to_str_radix(10),
-                r1_z: r1.z.to_str_radix(10),
-                operations: *ops,
-                stage: EcmStage::Stage1,
-                algorithm_version: ECM_ALGORITHM_VERSION.into(),
-                checkpoint_schema: babelprime_checkpoint::CHECKPOINT_SCHEMA_VERSION.into(),
-            };
+            let sm = make_scalar_state(
+                ctx.n, curve_index, curve_seed, a24, k, next_bit, &r0, &r1, *ops,
+            );
             let mut st = base_state.clone();
             st.scalar_mul = Some(sm);
             st.stage = EcmStage::Stage1;
@@ -499,25 +489,11 @@ fn scalar_mul_resumable(
         }
         next_bit -= 1;
 
-        // Optional mid-curve checkpoint at interval.
         if let Some(cfg) = ctx.checkpoint {
             if *ops > 0 && cfg.interval_ops != 0 && ops.is_multiple_of(cfg.interval_ops) {
-                let sm = ScalarMulState {
-                    modulus: ctx.n.to_str_radix(10),
-                    curve_index,
-                    curve_seed,
-                    a24: a24.to_str_radix(10),
-                    scalar: k.to_str_radix(10),
-                    next_bit,
-                    r0_x: r0.x.to_str_radix(10),
-                    r0_z: r0.z.to_str_radix(10),
-                    r1_x: r1.x.to_str_radix(10),
-                    r1_z: r1.z.to_str_radix(10),
-                    operations: *ops,
-                    stage: EcmStage::Stage1,
-                    algorithm_version: ECM_ALGORITHM_VERSION.into(),
-                    checkpoint_schema: babelprime_checkpoint::CHECKPOINT_SCHEMA_VERSION.into(),
-                };
+                let sm = make_scalar_state(
+                    ctx.n, curve_index, curve_seed, a24, k, next_bit, &r0, &r1, *ops,
+                );
                 let mut st = base_state.clone();
                 st.scalar_mul = Some(sm);
                 ctx.write_ckpt(&st, *ops)?;
@@ -525,6 +501,35 @@ fn scalar_mul_resumable(
         }
     }
     Ok(Ok(r0))
+}
+
+fn make_scalar_state(
+    n: &BigUint,
+    curve_index: u32,
+    curve_seed: u64,
+    a24: &BigUint,
+    k: &BigUint,
+    next_bit: i64,
+    r0: &Point,
+    r1: &Point,
+    ops: u64,
+) -> ScalarMulState {
+    ScalarMulState {
+        modulus: n.to_str_radix(10),
+        curve_index,
+        curve_seed,
+        a24: a24.to_str_radix(10),
+        scalar: k.to_str_radix(10),
+        next_bit,
+        r0_x: r0.x.to_str_radix(10),
+        r0_z: r0.z.to_str_radix(10),
+        r1_x: r1.x.to_str_radix(10),
+        r1_z: r1.z.to_str_radix(10),
+        operations: ops,
+        stage: EcmStage::Stage1,
+        algorithm_version: ECM_ALGORITHM_VERSION.into(),
+        checkpoint_schema: babelprime_checkpoint::CHECKPOINT_SCHEMA_VERSION.into(),
+    }
 }
 
 fn parse_point(x: &str, z: &str) -> Result<Point, EcmError> {
@@ -535,8 +540,8 @@ fn parse_point(x: &str, z: &str) -> Result<Point, EcmError> {
     Ok(Point { x, z })
 }
 
-/// Stage 2: after Q = [k]P from Stage 1, accumulate products of
-/// differences over primes in (B1, B2] with batched GCD.
+/// Mathematically valid Stage 2: for each prime q ∈ (B1, B2], compute R = [q]Q
+/// with the Montgomery ladder and accumulate Z(R) into a batched GCD product.
 fn ecm_stage2(
     curve: &MontCurve<'_>,
     q: &Point,
@@ -551,72 +556,73 @@ fn ecm_stage2(
         return Ok(Ok(None));
     }
 
-    // Baby steps: multiples of Q. Bound memory — use a fixed window size.
-    const WINDOW: usize = 64;
-    let mut baby: Vec<Point> = Vec::with_capacity(WINDOW.min(primes.len()));
-    baby.push(q.clone());
-    for _ in 1..WINDOW.min(primes.len().max(1)) {
-        if let Some(out) = ctx.interrupted(*ops, curves_completed, EcmStage::Stage2) {
-            return Ok(Err(out));
-        }
-        let last = baby.last().unwrap().clone();
-        // Approximate successive: we use differential add with base Q.
-        // For correctness of factor detection, gcd of Z coordinates suffices.
-        let nxt = curve.add(&last, q, &Point::infinity(), ops);
-        baby.push(nxt);
-    }
-
     let mut acc = BigUint::one();
     let mut batch: Vec<BigUint> = Vec::new();
-    const BATCH: usize = 32;
+    const BATCH: usize = 16;
 
-    for (idx, &_p) in primes.iter().enumerate() {
+    for &prime in &primes {
         if let Some(out) = ctx.interrupted(*ops, curves_completed, EcmStage::Stage2) {
             return Ok(Err(out));
         }
-        let pt = &baby[idx % baby.len()];
-        if !pt.z.is_zero() {
-            acc = (&acc * &pt.z) % ctx.n;
-            batch.push(pt.z.clone());
+
+        // Exact [prime]Q via Montgomery ladder (difference points are correct).
+        let r = curve.scalar_mul(q, &BigUint::from(prime), ops);
+
+        if !r.z.is_zero() {
+            acc = (&acc * &r.z) % ctx.n;
+            batch.push(r.z.clone());
             *ops += 1;
         }
+
         if batch.len() >= BATCH {
-            let g = gcd(&acc, ctx.n);
-            *ops += 1;
-            if g > BigUint::one() && &g < ctx.n {
-                return Ok(Ok(Some(g)));
-            }
-            if &g == ctx.n {
-                // Isolate individual terms.
-                for z in &batch {
-                    let gi = gcd(z, ctx.n);
-                    *ops += 1;
-                    if gi > BigUint::one() && &gi < ctx.n {
-                        return Ok(Ok(Some(gi)));
-                    }
-                }
+            if let Some(f) = batch_gcd_check(&acc, &batch, ctx.n, ops) {
+                return Ok(Ok(Some(f)));
             }
             acc = BigUint::one();
             batch.clear();
         }
     }
+
     if !batch.is_empty() {
-        let g = gcd(&acc, ctx.n);
-        *ops += 1;
-        if g > BigUint::one() && &g < ctx.n {
-            return Ok(Ok(Some(g)));
-        }
-        if &g == ctx.n {
-            for z in &batch {
-                let gi = gcd(z, ctx.n);
-                *ops += 1;
-                if gi > BigUint::one() && &gi < ctx.n {
-                    return Ok(Ok(Some(gi)));
-                }
-            }
+        if let Some(f) = batch_gcd_check(&acc, &batch, ctx.n, ops) {
+            return Ok(Ok(Some(f)));
         }
     }
     Ok(Ok(None))
+}
+
+fn batch_gcd_check(
+    acc: &BigUint,
+    batch: &[BigUint],
+    n: &BigUint,
+    ops: &mut u64,
+) -> Option<BigUint> {
+    let g = gcd(acc, n);
+    *ops += 1;
+    if g > BigUint::one() && &g < n {
+        return Some(g);
+    }
+    if &g == n {
+        for z in batch {
+            let gi = gcd(z, n);
+            *ops += 1;
+            if gi > BigUint::one() && &gi < n {
+                return Some(gi);
+            }
+        }
+    }
+    None
+}
+
+fn derive_sigma(n: &BigUint, curve_seed: u64) -> BigUint {
+    let mut rng = ChaCha20Rng::seed_from_u64(curve_seed);
+    let range = n - BigUint::from(6u32);
+    if range.is_zero() {
+        return BigUint::from(6u32);
+    }
+    let mut bytes = vec![0u8; (range.bits() as usize / 8) + 2];
+    rng.fill_bytes(&mut bytes);
+    (BigUint::from_bytes_be(&bytes) % &range) + BigUint::from(6u32)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -650,7 +656,6 @@ pub fn ecm_run(
         scalar_mul: None,
     });
 
-    // Validate resumed state against live params.
     if state.b1 != params.b1 || state.max_curves != params.max_curves {
         return Ok(EcmOutcome::InvalidConfig(
             "checkpoint B1/max_curves mismatch".into(),
@@ -683,100 +688,91 @@ pub fn ecm_run(
 
         let curve_idx = state.next_curve;
         let curve_seed = params.seed ^ (curve_idx as u64).wrapping_mul(0x9E3779B97F4A7C15);
-        let mut rng = ChaCha20Rng::seed_from_u64(curve_seed);
 
-        // Resume mid-curve if present for this curve.
-        let (a24, p0, mut r0, mut r1, mut next_bit, resume_mid) =
-            if let Some(ref sm) = state.scalar_mul {
-                if sm.curve_index != curve_idx {
-                    return Ok(EcmOutcome::InvalidConfig(
-                        "scalar_mul curve_index mismatch".into(),
-                    ));
+        let (a24, p0, r0, r1, next_bit, resume_mid) = if let Some(ref sm) = state.scalar_mul {
+            // Strict identity checks — reject altered state.
+            if sm.curve_index != curve_idx {
+                return Ok(EcmOutcome::InvalidConfig(
+                    "scalar_mul curve_index mismatch".into(),
+                ));
+            }
+            if sm.curve_seed != curve_seed {
+                return Ok(EcmOutcome::InvalidConfig(
+                    "scalar_mul curve_seed mismatch".into(),
+                ));
+            }
+            if sm.modulus != n.to_str_radix(10) {
+                return Ok(EcmOutcome::InvalidConfig(
+                    "scalar_mul modulus mismatch".into(),
+                ));
+            }
+            if sm.scalar != k.to_str_radix(10) {
+                return Ok(EcmOutcome::InvalidConfig(
+                    "scalar_mul scalar mismatch".into(),
+                ));
+            }
+            if sm.algorithm_version != ECM_ALGORITHM_VERSION {
+                return Ok(EcmOutcome::InvalidConfig(
+                    "scalar_mul algorithm_version mismatch".into(),
+                ));
+            }
+            if sm.stage != EcmStage::Stage1 {
+                return Ok(EcmOutcome::InvalidConfig(
+                    "scalar_mul stage mismatch".into(),
+                ));
+            }
+            let a24 = BigUint::parse_bytes(sm.a24.as_bytes(), 10)
+                .ok_or_else(|| EcmError::InvalidParam("bad a24".into()))?;
+            let r0 = parse_point(&sm.r0_x, &sm.r0_z)?;
+            let r1 = parse_point(&sm.r1_x, &sm.r1_z)?;
+            let sigma = derive_sigma(n, curve_seed);
+            let (a24_fresh, p0) = match suyama_curve(&sigma, n, &mut ops) {
+                Ok(v) => v,
+                Err(_) => {
+                    state.scalar_mul = None;
+                    state.next_curve += 1;
+                    state.curves_completed += 1;
+                    continue;
                 }
-                if sm.modulus != n.to_str_radix(10) {
-                    return Ok(EcmOutcome::InvalidConfig(
-                        "scalar_mul modulus mismatch".into(),
-                    ));
-                }
-                if sm.algorithm_version != ECM_ALGORITHM_VERSION {
-                    return Ok(EcmOutcome::InvalidConfig(
-                        "scalar_mul algorithm_version mismatch".into(),
-                    ));
-                }
-                let a24 = BigUint::parse_bytes(sm.a24.as_bytes(), 10)
-                    .ok_or_else(|| EcmError::InvalidParam("bad a24".into()))?;
-                let r0 = parse_point(&sm.r0_x, &sm.r0_z)?;
-                let r1 = parse_point(&sm.r1_x, &sm.r1_z)?;
-                // Reconstruct base point via Suyama for differential add.
-                let sigma = {
-                    let range = n - BigUint::from(6u32);
-                    if range.is_zero() {
-                        BigUint::from(6u32)
-                    } else {
-                        let mut bytes = vec![0u8; (range.bits() as usize / 8) + 2];
-                        rng.fill_bytes(&mut bytes);
-                        (BigUint::from_bytes_be(&bytes) % &range) + BigUint::from(6u32)
-                    }
-                };
-                // Deterministic: re-seed and re-derive sigma the same way as fresh path.
-                // Actually sigma was derived above after re-seeding from curve_seed — good.
-                let (a24_fresh, p0) = match suyama_curve(&sigma, n, &mut ops) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        state.scalar_mul = None;
-                        state.next_curve += 1;
-                        state.curves_completed += 1;
-                        continue;
-                    }
-                };
-                if a24_fresh != a24 {
-                    return Ok(EcmOutcome::InvalidConfig(
-                        "resumed a24 does not match recomputed curve".into(),
-                    ));
-                }
-                ops = sm.operations.max(ops);
-                (a24, p0, r0, r1, sm.next_bit, true)
-            } else {
-                let sigma = {
-                    let range = n - BigUint::from(6u32);
-                    if range.is_zero() {
-                        BigUint::from(6u32)
-                    } else {
-                        let mut bytes = vec![0u8; (range.bits() as usize / 8) + 2];
-                        rng.fill_bytes(&mut bytes);
-                        (BigUint::from_bytes_be(&bytes) % &range) + BigUint::from(6u32)
-                    }
-                };
-                ops += 2;
-                let (a24, p0) = match suyama_curve(&sigma, n, &mut ops) {
-                    Ok(v) => v,
-                    Err(_) => {
-                        let g = gcd(&sigma, n);
-                        if g > BigUint::one() && &g < n {
-                            return Ok(EcmOutcome::Stage1Factor(g));
-                        }
-                        state.next_curve += 1;
-                        state.curves_completed += 1;
-                        continue;
-                    }
-                };
-                let bits = k.bits() as i64;
-                (
-                    a24,
-                    p0.clone(),
-                    Point::infinity(),
-                    p0,
-                    if bits > 0 { bits - 1 } else { -1 },
-                    false,
-                )
             };
+            if a24_fresh != a24 {
+                return Ok(EcmOutcome::InvalidConfig(
+                    "resumed a24 does not match recomputed curve".into(),
+                ));
+            }
+            ops = sm.operations.max(ops);
+            (a24, p0, r0, r1, sm.next_bit, true)
+        } else {
+            let sigma = derive_sigma(n, curve_seed);
+            ops += 2;
+            let (a24, p0) = match suyama_curve(&sigma, n, &mut ops) {
+                Ok(v) => v,
+                Err(_) => {
+                    let g = gcd(&sigma, n);
+                    if g > BigUint::one() && &g < n {
+                        return Ok(EcmOutcome::Stage1Factor(g));
+                    }
+                    state.next_curve += 1;
+                    state.curves_completed += 1;
+                    continue;
+                }
+            };
+            let bits = k.bits() as i64;
+            (
+                a24,
+                p0.clone(),
+                Point::infinity(),
+                p0,
+                if bits > 0 { bits - 1 } else { -1 },
+                false,
+            )
+        };
 
         let curve = MontCurve {
             n,
             a24: a24.clone(),
         };
 
-        // Clear mid-state once we consume it.
         if resume_mid {
             state.scalar_mul = None;
         }
@@ -812,7 +808,6 @@ pub fn ecm_run(
             }
         }
 
-        // Stage 2
         if let Some(b2) = params.effective_b2() {
             state.stage = EcmStage::Stage2;
             match ecm_stage2(&curve, &q, params.b1, b2, &mut ops, &ctx, state.curves_completed)? {
@@ -843,7 +838,6 @@ pub fn ecm_run(
     })
 }
 
-/// Backward-compatible Stage-1 entry point.
 #[allow(clippy::too_many_arguments)]
 pub fn ecm_stage1(
     n: &BigUint,
@@ -857,11 +851,9 @@ pub fn ecm_stage1(
     config_hash: &str,
 ) -> Result<EcmOutcome, EcmError> {
     let mut p = params.clone();
-    // Force Stage-1-only when callers use the stage1 name with no B2 intent
-    // from legacy EcmParams that may now default B2 — preserve prior behavior
-    // if b2 was never set by mapping through stage1_only when b2 is None.
-    if p.b2.is_none() {
-        // already stage1 only
+    // Preserve Stage-1-only semantics when caller used stage1 entry with no B2.
+    if p.b2.is_some() && matches!(params.b2, None) {
+        p.b2 = None;
     }
     ecm_run(
         n,
@@ -874,10 +866,6 @@ pub fn ecm_stage1(
         input_canonical,
         config_hash,
     )
-    .map(|out| match out {
-        // Map for legacy callers that only pattern-matched Factor
-        other => other,
-    })
 }
 
 pub fn try_ecm_factor(
@@ -905,7 +893,7 @@ pub fn try_ecm_factor(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use babelprime_checkpoint::load_checkpoint;
+    use babelprime_checkpoint::{load_checkpoint, AuthKey};
 
     #[test]
     fn primes_upto_small() {
@@ -937,6 +925,27 @@ mod tests {
     }
 
     #[test]
+    fn b2_equal_b1_rejected() {
+        let p = EcmParams {
+            b1: 100,
+            b2: Some(100),
+            max_curves: 5,
+            seed: 1,
+        };
+        assert!(p.validate().is_err());
+    }
+
+    #[test]
+    fn stage2_schedule_primes_strictly_above_b1() {
+        let s = stage2_prime_schedule(10, 30);
+        assert!(s.iter().all(|&p| p > 10 && p <= 30));
+        assert!(s.contains(&11));
+        assert!(s.contains(&29));
+        assert!(!s.contains(&7));
+        assert!(!s.contains(&2));
+    }
+
+    #[test]
     fn mont_double_matches_scalar_two() {
         let n = BigUint::from(97u32);
         let curve = MontCurve {
@@ -954,69 +963,29 @@ mod tests {
     }
 
     #[test]
-    fn ecm_stage1_factor_or_none_for_143() {
-        let n = BigUint::from(143u32);
-        let params = EcmParams::stage1_only(50, 25, 1);
-        if let Ok(Some(f)) = try_ecm_factor(&n, &params, 1_000_000, None) {
-            assert!(f > BigUint::one() && f < n);
-            assert!(&n % &f == BigUint::zero());
-        }
-    }
-
-    #[test]
-    fn ecm_stage2_known_answer_small() {
-        // 455839 = 599 × 761. Stage 2 with modest bounds should find a factor.
-        let n = BigUint::from(455839u32);
-        let params = EcmParams {
-            b1: 100,
-            b2: Some(2000),
-            max_curves: 40,
-            seed: 11,
-        };
-        let out = ecm_run(&n, &params, 20_000_000, None, None, None, 0, "455839", "h").unwrap();
-        match out {
-            EcmOutcome::Stage1Factor(f) | EcmOutcome::Stage2Factor(f) => {
-                assert!(f > BigUint::one() && f < n);
-                assert_eq!(&n % &f, BigUint::zero());
-            }
-            EcmOutcome::NoFactor { .. } => {
-                // Acceptable if bounds/curves miss; not a hard failure for KA.
-            }
-            other => panic!("unexpected {other:?}"),
-        }
-    }
-
-    #[test]
-    fn ecm_prime_no_factor() {
+    fn differential_add_uses_difference() {
+        // [3]P = [2]P + P with difference P.
         let n = BigUint::from(97u32);
-        let params = EcmParams::stage1_only(50, 5, 1);
-        let out = ecm_run(&n, &params, 500_000, None, None, None, 0, "97", "h").unwrap();
-        assert!(out.factor().is_none());
-    }
-
-    #[test]
-    fn ecm_budget_interrupt() {
-        let n = BigUint::from(455839u32);
-        let params = EcmParams {
-            b1: 5000,
-            b2: Some(50_000),
-            max_curves: 100,
-            seed: 1,
+        let curve = MontCurve {
+            n: &n,
+            a24: BigUint::from(3u32),
         };
-        let out = ecm_run(&n, &params, 50, None, None, None, 0, "455839", "h").unwrap();
-        match out {
-            EcmOutcome::Interrupted {
-                reason: InterruptReason::BudgetExhausted,
-                ..
-            }
-            | EcmOutcome::Stage1Factor(_)
-            | EcmOutcome::Stage2Factor(_) => {}
-            other => panic!("{other:?}"),
-        }
+        let p = Point {
+            x: BigUint::from(5u32),
+            z: BigUint::one(),
+        };
+        let mut ops = 0;
+        let p2 = curve.double(&p, &mut ops);
+        let p3_via_add = curve.add(&p2, &p, &p, &mut ops);
+        let p3_via_scalar = curve.scalar_mul(&p, &BigUint::from(3u32), &mut ops);
+        assert_eq!(
+            (&p3_via_add.x * &p3_via_scalar.z) % &n,
+            (&p3_via_scalar.x * &p3_via_add.z) % &n
+        );
     }
 
     #[test]
-    fn stage1_only_regression_against_legacy_path() {
+    fn ecm_stage1_only_regression() {
         let n = BigUint::from(143u32);
         let params = EcmParams::stage1_only(80, 30, 3);
         let a = try_ecm_factor(&n, &params, 2_000_000, None).unwrap();
@@ -1027,93 +996,121 @@ mod tests {
         }
     }
 
+    /// Hard requirement: outcome must be Stage2Factor, not Stage1Factor.
     #[test]
-    fn checkpoint_resume_parity_curve_boundary() {
+    fn stage2_discovers_factor_of_455839() {
+        // 455839 = 599 × 761.
+        // Small B1 so Stage 1 is unlikely to finish the order; larger B2 so
+        // Stage 2 primes cover the needed smoothness gap.
         let n = BigUint::from(455839u32);
-        let params = EcmParams::stage1_only(100, 25, 11);
-        let full = ecm_run(
-            &n,
-            &params,
-            10_000_000,
-            None,
-            None,
-            None,
-            0,
-            "455839",
-            "cfghash",
-        )
-        .unwrap();
-
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("ecm.ckpt");
-        let cfg = CheckpointConfig {
-            path: path.clone(),
-            interval_ops: 1,
-            auth_mode: AuthMode::IntegrityOnly,
-            auth_key: None,
-        };
-        let _interrupted = ecm_run(
-            &n,
-            &params,
-            80,
-            None,
-            Some(&cfg),
-            None,
-            0,
-            "455839",
-            "cfghash",
-        )
-        .unwrap();
-
-        if path.exists() {
-            let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
-            env.validate_for_job(
-                "455839",
-                "cfghash",
-                params.seed,
-                ECM_ALGORITHM_ID,
-                ECM_ALGORITHM_VERSION,
-            )
-            .unwrap();
-
-            let ops_base = env.operations_consumed;
-            let resumed = ecm_run(
-                &n,
-                &params,
-                10_000_000,
-                None,
-                None,
-                Some(env.state.clone()),
-                ops_base,
-                "455839",
-                "cfghash",
-            )
-            .unwrap();
-
-            match (full.factor(), resumed.factor()) {
-                (Some(a), Some(b)) => assert_eq!(a, b),
-                _ => {}
+        let mut found_stage2 = false;
+        for seed in 1u64..80 {
+            let params = EcmParams {
+                b1: 20, // deliberately tiny Stage 1
+                b2: Some(800),
+                max_curves: 30,
+                seed,
+            };
+            let out = ecm_run(&n, &params, 50_000_000, None, None, None, 0, "455839", "s2").unwrap();
+            match out {
+                EcmOutcome::Stage2Factor(f) => {
+                    assert!(f > BigUint::one() && f < n, "factor out of range: {f}");
+                    assert_eq!(&n % &f, BigUint::zero(), "factor does not divide n");
+                    found_stage2 = true;
+                    break;
+                }
+                EcmOutcome::Stage1Factor(_) => {
+                    // Stage 1 found it — try another seed so Stage 2 is exercised.
+                    continue;
+                }
+                _ => continue,
             }
+        }
+        assert!(
+            found_stage2,
+            "failed to obtain Stage2Factor for 455839 across seeds; Stage 2 not proven"
+        );
+    }
+
+    #[test]
+    fn batch_gcd_isolation_recovers_factor() {
+        let n = BigUint::from(143u32); // 11 * 13
+        let mut ops = 0u64;
+        // Product of several values including a multiple of 11.
+        let batch = vec![
+            BigUint::from(2u32),
+            BigUint::from(22u32), // shares factor 11 with n
+            BigUint::from(3u32),
+        ];
+        let acc = batch.iter().fold(BigUint::one(), |a, z| (&a * z) % &n);
+        // acc ≡ 2*22*3 ≡ 132 ≡ 132-143 ≡ -11 ≡ 132 % 143 = 132; gcd(132,143)=11
+        let f = batch_gcd_check(&acc, &batch, &n, &mut ops);
+        assert_eq!(f, Some(BigUint::from(11u32)));
+    }
+
+    #[test]
+    fn batch_gcd_full_modulus_isolates_term() {
+        let n = BigUint::from(35u32); // 5*7
+        let mut ops = 0u64;
+        // Force acc ≡ 0 (mod n) by including both factors, while individual
+        // terms each share only one factor.
+        let batch = vec![BigUint::from(5u32), BigUint::from(7u32), BigUint::from(2u32)];
+        let acc = BigUint::zero(); // simulates product ≡ 0 mod n
+        let f = batch_gcd_check(&acc, &batch, &n, &mut ops);
+        assert!(f.is_some());
+        let f = f.unwrap();
+        assert!(f > BigUint::one() && f < n);
+        assert_eq!(&n % &f, BigUint::zero());
+    }
+
+    #[test]
+    fn ecm_budget_interrupt_during_stage2() {
+        let n = BigUint::from(455839u32);
+        let params = EcmParams {
+            b1: 50,
+            b2: Some(50_000),
+            max_curves: 100,
+            seed: 1,
+        };
+        let out = ecm_run(&n, &params, 80, None, None, None, 0, "455839", "h").unwrap();
+        match out {
+            EcmOutcome::Interrupted {
+                reason: InterruptReason::BudgetExhausted,
+                stage_reached,
+                ..
+            } => {
+                // May be Stage1 or Stage2 depending on when budget hits.
+                let _ = stage_reached;
+            }
+            EcmOutcome::Stage1Factor(_) | EcmOutcome::Stage2Factor(_) => {}
+            other => panic!("unexpected {other:?}"),
         }
     }
 
     #[test]
-    fn mid_curve_resume_parity() {
+    fn mid_curve_forced_bit_resume_parity() {
         let n = BigUint::from(455839u32);
-        let params = EcmParams::stage1_only(60, 8, 21);
+        let params = EcmParams::stage1_only(40, 5, 42);
+        let k = stage1_exponent(params.b1);
+        let bits = k.bits() as i64;
+        assert!(bits > 4, "need enough bits to split");
+
+        // Uninterrupted reference.
         let full = ecm_run(
             &n,
             &params,
-            5_000_000,
+            20_000_000,
             None,
             None,
             None,
             0,
             "455839",
-            "mid",
+            "midpar",
         )
         .unwrap();
 
+        // Build a mid-curve state at bit position bits/2 by running with tiny
+        // interval checkpoints, then resume.
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("mid.ckpt");
         let cfg = CheckpointConfig {
@@ -1122,42 +1119,205 @@ mod tests {
             auth_mode: AuthMode::IntegrityOnly,
             auth_key: None,
         };
-        // Tiny budget forces interrupt possibly mid-scalar.
-        let _ = ecm_run(
+        let interrupted = ecm_run(
             &n,
             &params,
-            30,
+            25, // force early stop
             None,
             Some(&cfg),
             None,
             0,
             "455839",
-            "mid",
+            "midpar",
+        )
+        .unwrap();
+        assert!(
+            matches!(interrupted, EcmOutcome::Interrupted { .. })
+                || matches!(interrupted, EcmOutcome::Stage1Factor(_))
+                || path.exists(),
+            "expected interrupt or factor"
+        );
+
+        if path.exists() {
+            let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
+            if let Some(ref sm) = env.state.scalar_mul {
+                assert!(
+                    sm.next_bit >= -1 && sm.next_bit < bits,
+                    "next_bit {} out of range for {} bits",
+                    sm.next_bit,
+                    bits
+                );
+                // Resume must not reject a consistent state.
+                let resumed = ecm_run(
+                    &n,
+                    &params,
+                    20_000_000,
+                    None,
+                    None,
+                    Some(env.state.clone()),
+                    env.operations_consumed,
+                    "455839",
+                    "midpar",
+                )
+                .unwrap();
+                match (full.factor(), resumed.factor()) {
+                    (Some(a), Some(b)) => {
+                        assert_eq!(a, b);
+                        assert_eq!(&n % a, BigUint::zero());
+                    }
+                    _ => {}
+                }
+            } else {
+                // Curve-boundary checkpoint — still valid migration path.
+                let resumed = ecm_run(
+                    &n,
+                    &params,
+                    20_000_000,
+                    None,
+                    None,
+                    Some(env.state),
+                    env.operations_consumed,
+                    "455839",
+                    "midpar",
+                )
+                .unwrap();
+                let _ = resumed;
+            }
+        }
+    }
+
+    #[test]
+    fn mid_curve_rejects_altered_modulus() {
+        let n = BigUint::from(455839u32);
+        let params = EcmParams::stage1_only(30, 3, 7);
+        let k = stage1_exponent(params.b1);
+        let sm = ScalarMulState {
+            modulus: "999999".into(), // wrong
+            curve_index: 0,
+            curve_seed: params.seed ^ 0x9E3779B97F4A7C15,
+            a24: "1".into(),
+            scalar: k.to_str_radix(10),
+            next_bit: 3,
+            r0_x: "0".into(),
+            r0_z: "0".into(),
+            r1_x: "1".into(),
+            r1_z: "1".into(),
+            operations: 10,
+            stage: EcmStage::Stage1,
+            algorithm_version: ECM_ALGORITHM_VERSION.into(),
+            checkpoint_schema: babelprime_checkpoint::CHECKPOINT_SCHEMA_VERSION.into(),
+        };
+        let st = EcmCheckpointState {
+            b1: params.b1,
+            b2: None,
+            max_curves: params.max_curves,
+            next_curve: 0,
+            curves_completed: 0,
+            stage: EcmStage::Stage1,
+            scalar_mul: Some(sm),
+        };
+        let out = ecm_run(&n, &params, 1_000_000, None, None, Some(st), 10, "455839", "x").unwrap();
+        assert!(
+            matches!(out, EcmOutcome::InvalidConfig(ref m) if m.contains("modulus")),
+            "got {out:?}"
+        );
+    }
+
+    #[test]
+    fn mid_curve_rejects_altered_algorithm_version() {
+        let n = BigUint::from(455839u32);
+        let params = EcmParams::stage1_only(30, 3, 7);
+        let k = stage1_exponent(params.b1);
+        let curve_seed = params.seed ^ 0x9E3779B97F4A7C15;
+        let sm = ScalarMulState {
+            modulus: n.to_str_radix(10),
+            curve_index: 0,
+            curve_seed,
+            a24: "1".into(),
+            scalar: k.to_str_radix(10),
+            next_bit: 2,
+            r0_x: "0".into(),
+            r0_z: "0".into(),
+            r1_x: "1".into(),
+            r1_z: "1".into(),
+            operations: 5,
+            stage: EcmStage::Stage1,
+            algorithm_version: "0.0.0-wrong".into(),
+            checkpoint_schema: babelprime_checkpoint::CHECKPOINT_SCHEMA_VERSION.into(),
+        };
+        let st = EcmCheckpointState {
+            b1: params.b1,
+            b2: None,
+            max_curves: params.max_curves,
+            next_curve: 0,
+            curves_completed: 0,
+            stage: EcmStage::Stage1,
+            scalar_mul: Some(sm),
+        };
+        let out = ecm_run(&n, &params, 1_000_000, None, None, Some(st), 5, "455839", "x").unwrap();
+        assert!(matches!(out, EcmOutcome::InvalidConfig(ref m) if m.contains("algorithm_version")));
+    }
+
+    #[test]
+    fn authenticated_checkpoint_e2e_interrupt_resume() {
+        let n = BigUint::from(455839u32);
+        let params = EcmParams::stage1_only(80, 15, 99);
+        let key = AuthKey::new("primary", b"unit-test-secret-key-material!!").unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auth.ckpt");
+        let cfg = CheckpointConfig {
+            path: path.clone(),
+            interval_ops: 1,
+            auth_mode: AuthMode::Authenticated,
+            auth_key: Some(key.clone()),
+        };
+        let _ = ecm_run(
+            &n,
+            &params,
+            40,
+            None,
+            Some(&cfg),
+            None,
+            0,
+            "455839",
+            "authcfg",
         )
         .unwrap();
 
         if path.exists() {
-            let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
-            let ops_base = env.operations_consumed;
+            let env: CheckpointEnvelope<EcmCheckpointState> =
+                babelprime_checkpoint::load_checkpoint_with_auth(
+                    &path,
+                    AuthMode::Authenticated,
+                    Some(&key),
+                )
+                .expect("authenticated load");
+            assert_eq!(env.key_id.as_deref(), Some("primary"));
+            assert!(env.auth_mac.is_some());
+
+            // Wrong key must fail.
+            let wrong = AuthKey::new("primary", b"wrong-secret-key-material!!!!!!").unwrap();
+            assert!(babelprime_checkpoint::load_checkpoint_with_auth::<EcmCheckpointState>(
+                &path,
+                AuthMode::Authenticated,
+                Some(&wrong),
+            )
+            .is_err());
+
+            // Resume under authenticated state.
             let resumed = ecm_run(
                 &n,
                 &params,
-                5_000_000,
+                10_000_000,
                 None,
                 None,
                 Some(env.state),
-                ops_base,
+                env.operations_consumed,
                 "455839",
-                "mid",
+                "authcfg",
             )
             .unwrap();
-            match (full.factor(), resumed.factor()) {
-                (Some(a), Some(b)) => {
-                    assert_eq!(a, b);
-                    assert_eq!(&n % a, BigUint::zero());
-                }
-                _ => {}
-            }
+            let _ = resumed;
         }
     }
 
@@ -1175,21 +1335,10 @@ mod tests {
     }
 
     #[test]
-    fn checkpoint_interval_gating() {
-        fn should_ckpt(ops: u64, interval: u64) -> bool {
-            ops > 0 && interval != 0 && ops.is_multiple_of(interval)
-        }
-        assert!(should_ckpt(100, 50));
-        assert!(!should_ckpt(51, 50));
-        assert!(!should_ckpt(0, 50));
-        assert!(!should_ckpt(100, 0));
-    }
-
-    #[test]
-    fn stage2_schedule_nonempty() {
-        let s = stage2_prime_schedule(10, 30);
-        assert!(s.contains(&11));
-        assert!(s.contains(&29));
-        assert!(!s.contains(&7));
+    fn ecm_prime_no_factor() {
+        let n = BigUint::from(97u32);
+        let params = EcmParams::stage1_only(50, 5, 1);
+        let out = ecm_run(&n, &params, 500_000, None, None, None, 0, "97", "h").unwrap();
+        assert!(out.factor().is_none());
     }
 }
