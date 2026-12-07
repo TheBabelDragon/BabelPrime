@@ -7,6 +7,10 @@ repository.workspace = true
 authors.workspace = true
 description = "Durable checkpoint/resume infrastructure for BabelPrime factorization jobs"
 
+[lints.clippy]
+too_many_arguments = "allow"
+derivable_impls = "allow"
+
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }
