@@ -175,8 +175,8 @@ pub fn ensure_probable_prime_modulus(p: &BigUint) -> Result<PrimalityPolicyEvide
             algorithm: evidence.algorithm,
             rounds: MODULUS_MR_ROUNDS,
             deterministic_seed: Some(MODULUS_MR_SEED),
-            policy_note: "deterministic MR seed; ProvenPrime via trial division bound when applicable"
-                .into(),
+            policy_note:
+                "deterministic MR seed; ProvenPrime via trial division bound when applicable".into(),
         }),
         PrimalityStatus::ProbablePrime { rounds, .. } => Ok(PrimalityPolicyEvidence {
             status: "probable_prime".into(),
@@ -197,13 +197,10 @@ pub fn ensure_probable_prime_modulus_randomized(p: &BigUint) -> Result<Primality
     }
     let seed = {
         use std::time::{SystemTime, UNIX_EPOCH};
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos() as u64)
-            .unwrap_or(1)
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1)
     };
-    let evidence = miller_rabin(p, MODULUS_MR_ROUNDS, seed)
-        .map_err(|_| CurveError::PrimalityUndetermined)?;
+    let evidence =
+        miller_rabin(p, MODULUS_MR_ROUNDS, seed).map_err(|_| CurveError::PrimalityUndetermined)?;
     match evidence.status {
         PrimalityStatus::ProvenPrime => Ok(PrimalityPolicyEvidence {
             status: "proven_prime".into(),
