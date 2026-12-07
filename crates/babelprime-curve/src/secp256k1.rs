@@ -121,9 +121,7 @@ pub fn point_to_uncompressed_hex(pt: &AffinePoint) -> Result<String> {
                 yb.insert(0, 0);
             }
             if xb.len() != 32 || yb.len() != 32 {
-                return Err(CurveError::Serialization(
-                    "coordinate length exceeds 32 bytes".into(),
-                ));
+                return Err(CurveError::Serialization("coordinate length exceeds 32 bytes".into()));
             }
             let mut out = Vec::with_capacity(65);
             out.push(0x04);
