@@ -19,6 +19,12 @@ pub use babelprime_primality::{
     PrimalityStatus,
 };
 pub use babelprime_verify::{recheck_primality, verify_json, verify_result, VerifyError};
+pub use babelprime_curve::{
+    load_named_curve, parse_biguint, point_to_uncompressed_hex, secp256k1_curve, validate_point,
+    validate_secp256k1_point, AffinePoint, Curve, CurveCommandResult, CurveDescriptor, CurveError,
+    EcdlpInstance, FieldElement, JacobianPoint, PublicPoint, Secp256k1Params, CURVE_VERSION,
+    ECDLP_SCHEMA_VERSION,
+};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
