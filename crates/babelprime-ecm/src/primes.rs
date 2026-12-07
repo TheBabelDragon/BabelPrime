@@ -1,0 +1,79 @@
+//! Prime generation and Stage-1 exponent.
+use num_bigint::BigUint;
+use num_traits::One;
+
+pub(crate) fn stage1_exponent(b1: u64) -> BigUint {
+    let mut k = BigUint::one();
+    for p in primes_upto(b1) {
+        let mut pe = p;
+        while pe.saturating_mul(p) <= b1 {
+            pe = pe.saturating_mul(p);
+        }
+        k *= BigUint::from(pe);
+    }
+    k
+}
+
+pub(crate) fn primes_upto(limit: u64) -> Vec<u64> {
+    if limit < 2 {
+        return vec![];
+    }
+    let mut is_prime = vec![true; (limit + 1) as usize];
+    is_prime[0] = false;
+    is_prime[1] = false;
+    let mut p = 2u64;
+    while p * p <= limit {
+        if is_prime[p as usize] {
+            let mut m = p * p;
+            while m <= limit {
+                is_prime[m as usize] = false;
+                m += p;
+            }
+        }
+        p += 1;
+    }
+    (2..=limit).filter(|&i| is_prime[i as usize]).collect()
+}
+
+/// Incremental next-prime (no full list). Starts search strictly above `after`.
+pub(crate) fn next_prime_after(after: u64) -> u64 {
+    let mut c = after.saturating_add(1);
+    if c < 2 {
+        return 2;
+    }
+    if c == 2 {
+        return 2;
+    }
+    if c % 2 == 0 {
+        c += 1;
+    }
+    loop {
+        if is_prime_u64(c) {
+            return c;
+        }
+        c = c.saturating_add(2);
+        if c == 0 {
+            return u64::MAX;
+        }
+    }
+}
+
+fn is_prime_u64(n: u64) -> bool {
+    if n < 2 {
+        return false;
+    }
+    if n == 2 || n == 3 {
+        return true;
+    }
+    if n % 2 == 0 || n % 3 == 0 {
+        return false;
+    }
+    let mut i = 5u64;
+    while i.saturating_mul(i) <= n {
+        if n % i == 0 || n % (i + 2) == 0 {
+            return false;
+        }
+        i = i.saturating_add(6);
+    }
+    true
+}
