@@ -109,6 +109,12 @@ pub fn load_named_curve(id: &str) -> Result<Secp256k1Params> {
 }
 
 /// Validate a public point against secp256k1 (on-curve + subgroup via order).
+///
+/// Subgroup check: verify `n * P = O` where `n` is the secp256k1 group order.
+/// This is sound for secp256k1 because the cofactor is 1, so the only subgroup
+/// of order `n` is the full group of rational points. **Do not** reuse this
+/// pattern for curves with cofactor `h > 1` without also clearing the cofactor
+/// (e.g. multiply by `h` or use a dedicated cofactor-clearing method).
 pub fn validate_secp256k1_point(x: &BigUint, y: &BigUint) -> Result<()> {
     let c = curve();
     validate_point(&c, x, y, Some(&subgroup_order()))
