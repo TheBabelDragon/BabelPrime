@@ -358,7 +358,10 @@ fn main() {
         }
         Commands::Info => {
             println!("BabelPrime {VERSION}");
-            println!("schema_version: 0.1.0");
+            println!("package_version: {VERSION}");
+            println!("result_schema_version: 0.1.0");
+            println!("algorithm_version: 0.3.0");
+            println!("checkpoint_schema_version: 0.3.0");
             println!(
                 "algorithms: trial_division, perfect_power, miller_rabin, pollard_rho, pollard_p1, ecm_stage1, ecm_stage2"
             );

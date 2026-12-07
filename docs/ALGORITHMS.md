@@ -1,4 +1,4 @@
-# Algorithms (v0.3 / v0.4)
+# Algorithms (v0.4)
 
 ## Operational
 
@@ -25,10 +25,26 @@ Lenstra ECM using Montgomery curves in projective (X:Z) coordinates with Suyama 
 
 **Checkpoints:**
 - **Curve-boundary** — after each completed curve (legacy-compatible).
-- **Mid-curve** — inside Stage-1 scalar multiplication at a configurable operation interval. Resume continues at the next unprocessed scalar bit with full validation of modulus, curve parameters, seed, B1/B2, and algorithm version. No arithmetic step is replayed or skipped.
+- **Mid-curve** — inside Stage-1 scalar multiplication at a configurable operation interval. Resume continues at the next unprocessed scalar bit with full validation of modulus, curve parameters, seed, B1/B2, scalar identity, stage, and algorithm version. No arithmetic step is replayed or skipped.
 
 ### ECM Stage 2
-Brent–Suyama style continuation after Stage 1. Primes in `(B1, B2]` form a product schedule over Montgomery points derived from the Stage-1 residual. Batched product accumulation with periodic GCD; when a batch GCD equals the full modulus, individual terms are isolated. Requires `B2 > B1`. Bounded memory (fixed baby-step window and batch size). Outcomes distinguish Stage-1 factor, Stage-2 factor, no factor, interrupted, and invalid configuration.
+
+After Stage 1 produces residual point `Q = [k]P` with
+`k = ∏_{p≤B1} p^{⌊log_p B1⌋}`, Stage 2 searches primes `q ∈ (B1, B2]`.
+
+**Algorithm (prime-by-prime Montgomery ladder):**
+
+1. Enumerate primes strictly in `(B1, B2]`.
+2. For each prime `q`, compute `R = [q]Q` using the same Montgomery ladder as Stage 1. Every differential addition inside the ladder is supplied with a correct difference point.
+3. Accumulate the product of `Z(R)` coordinates modulo `n`.
+4. Periodically compute `gcd(acc, n)`. A nontrivial proper divisor is a Stage-2 factor.
+5. If a batch GCD equals `n`, isolate individual `Z` terms by pairwise GCD until a proper factor is found or the batch is exhausted.
+
+Requires `B2 > B1`. Memory is O(1) beyond the prime list (fixed batch buffer). All loops honour operation budget, timeout, and cancellation.
+
+This is the classical exact Stage 2. It prioritises arithmetic correctness over the asymptotic speed of a fully optimised Brent–Suyama BSGS table.
+
+Outcomes distinguish Stage-1 factor, Stage-2 factor, no factor, interrupted, and invalid configuration.
 
 ### Recursive decomposition
 After each non-trivial factor is found it is divided out completely (all powers). The cofactor and, when necessary, the factor itself are re-submitted to the dispatcher.
