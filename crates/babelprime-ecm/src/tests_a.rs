@@ -103,7 +103,9 @@ fn stage2_checkpoint_resume_parity() {
     );
     let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
     assert!(
-        env.state.stage2.is_some() || env.state.scalar_mul.is_some() || env.state.curves_completed > 0,
+        env.state.stage2.is_some()
+            || env.state.scalar_mul.is_some()
+            || env.state.curves_completed > 0,
         "checkpoint must contain progress"
     );
 
@@ -122,15 +124,17 @@ fn stage2_checkpoint_resume_parity() {
 
     match (full.factor(), resumed.factor()) {
         (Some(a), Some(b)) => {
-            assert_eq!(a, b);
+            assert_eq!(a, b, "resume factor must equal uninterrupted factor");
             assert_eq!(&n % a, BigUint::zero());
         }
-        (None, None) => {}
-        (a, b) => {
-            if let Some(f) = a.or(b) {
-                assert_eq!(&n % f, BigUint::zero());
-            }
+        (None, None) => {
+            assert!(
+                matches!(full, EcmOutcome::NoFactor { .. })
+                    && matches!(resumed, EcmOutcome::NoFactor { .. }),
+                "both runs must be no-factor when neither finds a factor"
+            );
         }
+        (a, b) => panic!("strict resume parity failed: full={a:?} resumed={b:?}"),
     }
 }
 
