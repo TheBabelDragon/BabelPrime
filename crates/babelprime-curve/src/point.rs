@@ -49,12 +49,7 @@ pub struct JacobianPoint {
 
 impl JacobianPoint {
     pub fn infinity(curve: &Curve) -> Self {
-        Self {
-            x: BigUint::zero(),
-            y: BigUint::one(),
-            z: BigUint::zero(),
-            curve: curve.clone(),
-        }
+        Self { x: BigUint::zero(), y: BigUint::one(), z: BigUint::zero(), curve: curve.clone() }
     }
 
     pub fn is_infinity(&self) -> bool {
@@ -72,12 +67,7 @@ impl JacobianPoint {
         if !curve.contains_affine(&x, &y) {
             return Err(CurveError::PointNotOnCurve);
         }
-        Ok(Self {
-            x,
-            y,
-            z: BigUint::one(),
-            curve: curve.clone(),
-        })
+        Ok(Self { x, y, z: BigUint::one(), curve: curve.clone() })
     }
 
     pub fn to_affine(&self) -> Result<AffinePoint> {
@@ -92,27 +82,15 @@ impl JacobianPoint {
             FieldElement::new_unchecked_modulus(self.x.clone(), self.curve.p().clone()).mul(&z2)?;
         let y =
             FieldElement::new_unchecked_modulus(self.y.clone(), self.curve.p().clone()).mul(&z3)?;
-        Ok(AffinePoint::Finite {
-            x: x.value,
-            y: y.value,
-        })
+        Ok(AffinePoint::Finite { x: x.value, y: y.value })
     }
 
     pub fn neg(&self) -> Self {
         if self.is_infinity() {
             return self.clone();
         }
-        let y = if self.y.is_zero() {
-            BigUint::zero()
-        } else {
-            self.curve.p() - &self.y
-        };
-        Self {
-            x: self.x.clone(),
-            y,
-            z: self.z.clone(),
-            curve: self.curve.clone(),
-        }
+        let y = if self.y.is_zero() { BigUint::zero() } else { self.curve.p() - &self.y };
+        Self { x: self.x.clone(), y, z: self.z.clone(), curve: self.curve.clone() }
     }
 
     pub fn double(&self) -> Self {
@@ -128,11 +106,7 @@ impl JacobianPoint {
         let s = mul_mod(&mul_mod(&BigUint::from(4u32), &self.x, p), &yy, p);
         let z2 = mul_mod(&self.z, &self.z, p);
         let z4 = mul_mod(&z2, &z2, p);
-        let m = add_mod(
-            &mul_mod(&BigUint::from(3u32), &xx, p),
-            &mul_mod(a, &z4, p),
-            p,
-        );
+        let m = add_mod(&mul_mod(&BigUint::from(3u32), &xx, p), &mul_mod(a, &z4, p), p);
         let m2 = mul_mod(&m, &m, p);
         let x3 = sub_mod(&m2, &mul_mod(&BigUint::from(2u32), &s, p), p);
         let y3 = {
@@ -142,12 +116,7 @@ impl JacobianPoint {
         };
         let z3 = mul_mod(&mul_mod(&BigUint::from(2u32), &self.y, p), &self.z, p);
 
-        Self {
-            x: x3,
-            y: y3,
-            z: z3,
-            curve: self.curve.clone(),
-        }
+        Self { x: x3, y: y3, z: z3, curve: self.curve.clone() }
     }
 
     pub fn add(&self, other: &Self) -> Result<Self> {
@@ -202,12 +171,7 @@ impl JacobianPoint {
         };
         let z3 = mul_mod(&mul_mod(&h, &self.z, p), &other.z, p);
 
-        Ok(Self {
-            x: x3,
-            y: y3,
-            z: z3,
-            curve: self.curve.clone(),
-        })
+        Ok(Self { x: x3, y: y3, z: z3, curve: self.curve.clone() })
     }
 
     /// Scalar multiplication via double-and-add. Non-negative scalars only.
