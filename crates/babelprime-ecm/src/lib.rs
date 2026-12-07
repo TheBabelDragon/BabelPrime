@@ -94,14 +94,7 @@ impl EcmParams {
     }
 
     pub fn stage1_only(b1: u64, max_curves: u32, seed: u64) -> Self {
-        Self {
-            b1,
-            b2: None,
-            max_curves,
-            seed,
-            max_b1: DEFAULT_MAX_B1,
-            max_b2: DEFAULT_MAX_B2,
-        }
+        Self { b1, b2: None, max_curves, seed, max_b1: DEFAULT_MAX_B1, max_b2: DEFAULT_MAX_B2 }
     }
 
     pub fn effective_b2(&self) -> Option<u64> {
@@ -110,15 +103,9 @@ impl EcmParams {
 
     pub fn validate(&self) -> Result<(), EcmError> {
         if self.b1 < 2 || self.max_curves == 0 {
-            return Err(EcmError::InvalidParam(
-                "b1 must be >= 2 and max_curves >= 1".into(),
-            ));
+            return Err(EcmError::InvalidParam("b1 must be >= 2 and max_curves >= 1".into()));
         }
-        let max_b1 = if self.max_b1 == 0 {
-            DEFAULT_MAX_B1
-        } else {
-            self.max_b1
-        };
+        let max_b1 = if self.max_b1 == 0 { DEFAULT_MAX_B1 } else { self.max_b1 };
         if self.b1 > max_b1 {
             return Err(EcmError::InvalidParam(format!(
                 "B1 ({}) exceeds max_b1 resource limit ({max_b1})",
@@ -132,11 +119,7 @@ impl EcmParams {
                     self.b1
                 )));
             }
-            let max_b2 = if self.max_b2 == 0 {
-                DEFAULT_MAX_B2
-            } else {
-                self.max_b2
-            };
+            let max_b2 = if self.max_b2 == 0 { DEFAULT_MAX_B2 } else { self.max_b2 };
             if b2 > max_b2 {
                 return Err(EcmError::InvalidParam(format!(
                     "B2 ({b2}) exceeds max_b2 resource limit ({max_b2})"
