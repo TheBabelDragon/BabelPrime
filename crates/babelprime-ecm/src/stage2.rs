@@ -139,21 +139,6 @@ pub(crate) fn ecm_stage2(
     };
 
     while next_prime <= b2 {
-        if ladder_resume.is_none() {
-            if let Some(out) = ctx.interrupted(*ops, base_state.curves_completed, EcmStage::Stage2) {
-                let s2 = make_s2_state(
-                    ctx, curve_index, curve_seed, a24, q, next_prime, b1, b2, &acc, &batch, *ops,
-                    None,
-                );
-                let mut st = base_state.clone();
-                st.stage = EcmStage::Stage2;
-                st.stage2 = Some(s2);
-                st.scalar_mul = None;
-                let _ = ctx.write_ckpt(&st, *ops);
-                return Ok(Err(out));
-            }
-        }
-
         let check =
             |ops_now: u64| ctx.interrupted(ops_now, base_state.curves_completed, EcmStage::Stage2);
 
