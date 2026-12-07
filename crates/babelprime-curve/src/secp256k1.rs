@@ -77,8 +77,10 @@ impl Secp256k1Params {
         if self.generator.is_infinity() {
             return Err(CurveError::InvalidGenerator);
         }
-        if !self.generator.has_exact_order(&self.order) {
-            return Err(CurveError::InvalidGenerator);
+        match self.generator.has_exact_order(&self.order) {
+            Ok(true) => {}
+            Ok(false) => return Err(CurveError::InvalidGenerator),
+            Err(e) => return Err(e),
         }
         let n_minus_1 = &self.order - BigUint::one();
         if self.generator.scalar_mul(&n_minus_1).is_infinity() {
