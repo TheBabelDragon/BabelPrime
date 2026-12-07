@@ -37,7 +37,6 @@ def factor(n: str | int, seed: int = 0xB4B31, timeout_ms: int = 30000) -> Dict[s
         str(seed),
         "--timeout-ms",
         str(timeout_ms),
-        "--json",
     ]
     proc = subprocess.run(cmd, capture_output=True, text=True)
     if proc.returncode != 0:

@@ -6,7 +6,7 @@ BabelPrime provides a modular classical factorization system with independently 
 
 > **Honest scope statement:** BabelPrime does **not** claim polynomial-time classical integer factorization. General-purpose classical factoring remains subexponential (and in practice exponential for hard instances). Primality testing, by contrast, is in P.
 
-## Features (v0.1.0)
+## Features (v0.2.0)
 
 - Arbitrary-precision integers (via `num-bigint`)
 - Small-prime trial division (including boundary primes such as 251)
@@ -15,22 +15,25 @@ BabelPrime provides a modular classical factorization system with independently 
 - Miller–Rabin probable-prime testing with explicit assurance metadata
 - Pollard rho (reproducible seeds, bounded retries)
 - Pollard p−1 (underflow-safe)
+- **ECM Stage 1** (Montgomery projective arithmetic, Suyama parametrization, deterministic curve seeds, B1 bound, operation budgets)
 - Algorithm dispatch with wall-clock timeout and operation budgets
 - Recursive factor decomposition
 - Versioned, independently verifiable JSON result schema
 - Deterministic job configuration and full config hashing
 - Independent structural verification crate
+- **Job-level and ECM curve-boundary checkpoint/resume** with SHA-256 integrity digests (corruption detection, not authenticity)
 
-### Explicitly *not* operational in v0.1
+### Explicitly *not* operational in v0.2
 
-- Elliptic Curve Method (ECM)
+- ECM Stage 2
 - Quadratic sieve
 - General Number Field Sieve (GNFS)
 - Distributed relation collection
 - Quantum order-finding backend
-- Checkpoint / resume of mid-job factorization state (planned; not implemented)
+- Mid-curve scalar-multiplication resume (checkpoints are curve-boundary only)
+- Checkpoint authenticity (MAC/signature)
 
-Interfaces for future algorithms exist as stubs only.
+Interfaces for later algorithms remain stubs.
 
 ## What the verifier proves
 
@@ -53,15 +56,19 @@ BabelPrime owns factorization, primality testing, arbitrary-precision interfaces
 # Build (Rust 1.70+)
 cargo build --release
 
-# Factor an integer
+# Factor an integer (stdout is always JSON)
 cargo run -p babelprime-api -- factor 143
-cargo run -p babelprime-api -- factor 0xC27 --json
+cargo run -p babelprime-api -- factor 0xC27
+
+# Factor with ECM Stage 1 and optional checkpoint
+cargo run -p babelprime-api -- factor 455839 --ecm --ecm-b1 200 --ecm-curves 40 --checkpoint /tmp/job.ckpt
+cargo run -p babelprime-api -- factor 455839 --ecm --resume /tmp/job.ckpt
 
 # Primality test
 cargo run -p babelprime-api -- primality 18446744073709551557
 
 # Verify a result JSON
-cargo run -p babelprime-api -- factor 91 --json | cargo run -p babelprime-api -- verify
+cargo run -p babelprime-api -- factor 91 | cargo run -p babelprime-api -- verify
 ```
 
 ## Documentation
