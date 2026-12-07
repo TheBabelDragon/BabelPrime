@@ -129,19 +129,11 @@ pub struct CurveCommandResult {
 
 impl CurveCommandResult {
     pub fn ok(data: serde_json::Value) -> Self {
-        Self {
-            success: true,
-            error: None,
-            data: Some(data),
-        }
+        Self { success: true, error: None, data: Some(data) }
     }
 
     pub fn err(msg: impl Into<String>) -> Self {
-        Self {
-            success: false,
-            error: Some(msg.into()),
-            data: None,
-        }
+        Self { success: false, error: Some(msg.into()), data: None }
     }
 }
 
