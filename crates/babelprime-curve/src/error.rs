@@ -5,8 +5,14 @@ use thiserror::Error;
 /// Errors raised by finite-field or elliptic-curve operations.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
 pub enum CurveError {
-    #[error("modulus must be an odd prime greater than 3")]
+    #[error("modulus must be an odd integer greater than 3")]
     InvalidModulus,
+
+    #[error("modulus is not a probable prime (failed Miller–Rabin policy)")]
+    CompositeModulus,
+
+    #[error("primality evidence undetermined for modulus")]
+    PrimalityUndetermined,
 
     #[error("curve is singular (discriminant is zero)")]
     SingularCurve,
