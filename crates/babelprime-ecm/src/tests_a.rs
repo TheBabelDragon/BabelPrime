@@ -1,9 +1,7 @@
 //! ECM unit tests (part A).
 use super::*;
-use babelprime_checkpoint::{load_checkpoint, load_checkpoint_with_auth, AuthKey};
-use crate::montgomery::{MontCurve, Point};
 use crate::primes::{next_prime_after, primes_upto, stage1_exponent};
-use crate::util::batch_gcd_check;
+use babelprime_checkpoint::load_checkpoint;
 use num_traits::{One, Zero};
 
 #[test]
@@ -26,6 +24,7 @@ fn b2_must_exceed_b1() {
         b2: Some(500),
         max_curves: 5,
         seed: 1,
+        max_b1: DEFAULT_MAX_B1,
         max_b2: DEFAULT_MAX_B2,
     };
     assert!(p.validate().is_err());
@@ -38,21 +37,11 @@ fn b2_exceeds_max_rejected() {
         b2: Some(50_000),
         max_curves: 5,
         seed: 1,
+        max_b1: DEFAULT_MAX_B1,
         max_b2: 1_000,
     };
     assert!(p.validate().is_err());
-    let out = ecm_run(
-        &BigUint::from(143u32),
-        &p,
-        1000,
-        None,
-        None,
-        None,
-        0,
-        "143",
-        "h",
-    )
-    .unwrap();
+    let out = ecm_run(&BigUint::from(143u32), &p, 1000, None, None, None, 0, "143", "h").unwrap();
     assert!(matches!(out, EcmOutcome::InvalidConfig(_)));
 }
 
@@ -64,6 +53,7 @@ fn stage2_interrupt_inside_scalar_mul() {
         b2: Some(5000),
         max_curves: 3,
         seed: 3,
+        max_b1: DEFAULT_MAX_B1,
         max_b2: DEFAULT_MAX_B2,
     };
     let out = ecm_run(&n, &params, 30, None, None, None, 0, "455839", "h").unwrap();
@@ -92,20 +82,10 @@ fn stage2_checkpoint_resume_parity() {
         b2: Some(400),
         max_curves: 20,
         seed: 17,
+        max_b1: DEFAULT_MAX_B1,
         max_b2: DEFAULT_MAX_B2,
     };
-    let full = ecm_run(
-        &n,
-        &params,
-        30_000_000,
-        None,
-        None,
-        None,
-        0,
-        "455839",
-        "s2par",
-    )
-    .unwrap();
+    let full = ecm_run(&n, &params, 30_000_000, None, None, None, 0, "455839", "s2par").unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("s2.ckpt");
@@ -115,18 +95,8 @@ fn stage2_checkpoint_resume_parity() {
         auth_mode: AuthMode::IntegrityOnly,
         auth_key: None,
     };
-    let interrupted = ecm_run(
-        &n,
-        &params,
-        60,
-        None,
-        Some(&cfg),
-        None,
-        0,
-        "455839",
-        "s2par",
-    )
-    .unwrap();
+    let interrupted =
+        ecm_run(&n, &params, 60, None, Some(&cfg), None, 0, "455839", "s2par").unwrap();
     assert!(
         path.exists(),
         "checkpoint file must exist after interrupt; got {interrupted:?}"
@@ -174,10 +144,10 @@ fn stage2_discovers_factor_of_455839() {
             b2: Some(800),
             max_curves: 30,
             seed,
+            max_b1: DEFAULT_MAX_B1,
             max_b2: DEFAULT_MAX_B2,
         };
-        let out =
-            ecm_run(&n, &params, 50_000_000, None, None, None, 0, "455839", "s2").unwrap();
+        let out = ecm_run(&n, &params, 50_000_000, None, None, None, 0, "455839", "s2").unwrap();
         if let EcmOutcome::Stage2Factor(f) = out {
             assert!(f > BigUint::one() && f < n);
             assert_eq!(&n % &f, BigUint::zero());
@@ -196,18 +166,7 @@ fn mid_curve_requires_checkpoint_and_scalar_mul() {
     let bits = k.bits() as i64;
     assert!(bits > 6);
 
-    let full = ecm_run(
-        &n,
-        &params,
-        20_000_000,
-        None,
-        None,
-        None,
-        0,
-        "455839",
-        "midreq",
-    )
-    .unwrap();
+    let full = ecm_run(&n, &params, 20_000_000, None, None, None, 0, "455839", "midreq").unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("mid.ckpt");
@@ -217,18 +176,7 @@ fn mid_curve_requires_checkpoint_and_scalar_mul() {
         auth_mode: AuthMode::IntegrityOnly,
         auth_key: None,
     };
-    let _ = ecm_run(
-        &n,
-        &params,
-        20,
-        None,
-        Some(&cfg),
-        None,
-        0,
-        "455839",
-        "midreq",
-    )
-    .unwrap();
+    let _ = ecm_run(&n, &params, 20, None, Some(&cfg), None, 0, "455839", "midreq").unwrap();
 
     assert!(path.exists(), "mid-curve checkpoint file must exist");
     let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
@@ -257,8 +205,7 @@ fn mid_curve_requires_checkpoint_and_scalar_mul() {
     )
     .unwrap();
 
-    match (full.factor(), resumed.factor()) {
-        (Some(a), Some(b)) => assert_eq!(a, b),
-        _ => {}
+    if let (Some(a), Some(b)) = (full.factor(), resumed.factor()) {
+        assert_eq!(a, b);
     }
 }
