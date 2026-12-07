@@ -4,6 +4,7 @@ use crate::util::make_scalar_state;
 use crate::{EcmCheckpointState, EcmError, EcmOutcome, EcmStage, RunCtx};
 use num_bigint::BigUint;
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn scalar_mul_resumable(
     curve: &MontCurve<'_>,
     p: &Point,
