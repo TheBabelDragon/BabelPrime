@@ -186,7 +186,11 @@ impl JacobianPoint {
         let h3 = mul_mod(&h2, &h, p);
         let r2 = mul_mod(&r, &r, p);
         let u1h2 = mul_mod(&u1, &h2, p);
-        let x3 = sub_mod(&sub_mod(&r2, &h3, p), &mul_mod(&BigUint::from(2u32), &u1h2, p), p);
+        let x3 = sub_mod(
+            &sub_mod(&r2, &h3, p),
+            &mul_mod(&BigUint::from(2u32), &u1h2, p),
+            p,
+        );
         let y3 = {
             let t = mul_mod(&r, &sub_mod(&u1h2, &x3, p), p);
             let s1h3 = mul_mod(&s1, &h3, p);
@@ -203,7 +207,7 @@ impl JacobianPoint {
     }
 
     /// Scalar multiplication via double-and-add (left-to-right).
-    /// Not constant-time.
+    /// Not constant-time. Only non-negative scalars are supported.
     pub fn scalar_mul(&self, k: &BigUint) -> Self {
         if k.is_zero() || self.is_infinity() {
             return Self::infinity(&self.curve);
@@ -249,35 +253,26 @@ mod tests {
     use super::*;
 
     fn small_curve() -> Curve {
-        Curve::new(
-            BigUint::from(17u32),
-            BigUint::from(2u32),
-            BigUint::from(2u32),
-        )
-        .unwrap()
+        Curve::new(BigUint::from(17u32), BigUint::from(2u32), BigUint::from(2u32)).unwrap()
+    }
+
+    fn any_point(c: &Curve) -> JacobianPoint {
+        for x in 0u32..17 {
+            for y in 0u32..17 {
+                if c.contains_affine(&BigUint::from(x), &BigUint::from(y)) {
+                    return JacobianPoint::from_affine(c, BigUint::from(x), BigUint::from(y))
+                        .unwrap();
+                }
+            }
+        }
+        panic!("no point");
     }
 
     #[test]
     fn infinity_identity() {
         let c = small_curve();
         let o = JacobianPoint::infinity(&c);
-        assert!(o.is_infinity());
-        let mut pt = None;
-        for x in 0u32..17 {
-            for y in 0u32..17 {
-                if c.contains_affine(&BigUint::from(x), &BigUint::from(y)) {
-                    pt = Some(
-                        JacobianPoint::from_affine(&c, BigUint::from(x), BigUint::from(y))
-                            .unwrap(),
-                    );
-                    break;
-                }
-            }
-            if pt.is_some() {
-                break;
-            }
-        }
-        let pt = pt.expect("point exists");
+        let pt = any_point(&c);
         let sum = o.add(&pt).unwrap();
         assert_eq!(sum.to_affine().unwrap(), pt.to_affine().unwrap());
     }
@@ -285,47 +280,63 @@ mod tests {
     #[test]
     fn add_neg_is_infinity() {
         let c = small_curve();
-        let mut pt = None;
-        for x in 0u32..17 {
-            for y in 1u32..17 {
-                if c.contains_affine(&BigUint::from(x), &BigUint::from(y)) {
-                    pt = Some(
-                        JacobianPoint::from_affine(&c, BigUint::from(x), BigUint::from(y))
-                            .unwrap(),
-                    );
-                    break;
-                }
-            }
-            if pt.is_some() {
-                break;
-            }
-        }
-        let pt = pt.unwrap();
-        let sum = pt.add(&pt.neg()).unwrap();
-        assert!(sum.is_infinity());
+        let pt = any_point(&c);
+        assert!(pt.add(&pt.neg()).unwrap().is_infinity());
     }
 
     #[test]
     fn double_matches_add() {
         let c = small_curve();
-        let mut pt = None;
+        let pt = any_point(&c);
+        assert_eq!(pt.double().to_affine().unwrap(), pt.add(&pt).unwrap().to_affine().unwrap());
+    }
+
+    #[test]
+    fn scalar_zero_is_infinity() {
+        let pt = any_point(&small_curve());
+        assert!(pt.scalar_mul(&BigUint::zero()).is_infinity());
+    }
+
+    #[test]
+    fn scalar_one_is_self() {
+        let pt = any_point(&small_curve());
+        assert_eq!(pt.scalar_mul(&BigUint::one()).to_affine().unwrap(), pt.to_affine().unwrap());
+    }
+
+    #[test]
+    fn add_associative_small() {
+        let c = small_curve();
+        let mut pts = Vec::new();
         for x in 0u32..17 {
             for y in 0u32..17 {
                 if c.contains_affine(&BigUint::from(x), &BigUint::from(y)) {
-                    pt = Some(
+                    pts.push(
                         JacobianPoint::from_affine(&c, BigUint::from(x), BigUint::from(y))
                             .unwrap(),
                     );
-                    break;
+                    if pts.len() >= 3 {
+                        break;
+                    }
                 }
             }
-            if pt.is_some() {
+            if pts.len() >= 3 {
                 break;
             }
         }
-        let pt = pt.unwrap();
-        let d1 = pt.double();
-        let d2 = pt.add(&pt).unwrap();
-        assert_eq!(d1.to_affine().unwrap(), d2.to_affine().unwrap());
+        let (a, b, d) = (&pts[0], &pts[1], &pts[2]);
+        let left = a.add(b).unwrap().add(d).unwrap();
+        let right = a.add(&b.add(d).unwrap()).unwrap();
+        assert_eq!(left.to_affine().unwrap(), right.to_affine().unwrap());
+    }
+
+    #[test]
+    fn scalar_distributivity() {
+        let pt = any_point(&small_curve());
+        let two = BigUint::from(2u32);
+        let three = BigUint::from(3u32);
+        let five = BigUint::from(5u32);
+        let left = pt.scalar_mul(&five);
+        let right = pt.scalar_mul(&two).add(&pt.scalar_mul(&three)).unwrap();
+        assert_eq!(left.to_affine().unwrap(), right.to_affine().unwrap());
     }
 }
