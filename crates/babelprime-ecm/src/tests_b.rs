@@ -143,6 +143,32 @@ fn authenticated_checkpoint_must_write_and_load() {
             Some(&key),
         )
         .is_err());
+
+    // Tampered payload must be rejected under authenticated mode.
+    {
+        let raw = std::fs::read_to_string(&path).expect("read auth ckpt");
+        let mut chars: Vec<char> = raw.chars().collect();
+        let mid = chars.len() / 2;
+        if chars[mid].is_ascii_digit() {
+            chars[mid] = if chars[mid] == '0' { '1' } else { '0' };
+        } else if chars[mid].is_ascii_alphabetic() {
+            chars[mid] = if chars[mid] == 'a' { 'b' } else { 'a' };
+        } else {
+            chars[mid] = 'X';
+        }
+        let tampered: String = chars.into_iter().collect();
+        let tamper_path = dir.path().join("auth_tampered.ckpt");
+        std::fs::write(&tamper_path, tampered).unwrap();
+        assert!(
+            load_checkpoint_with_auth::<EcmCheckpointState>(
+                &tamper_path,
+                AuthMode::Authenticated,
+                Some(&key),
+            )
+            .is_err(),
+            "tampered authenticated checkpoint must be rejected"
+        );
+    }
 }
 
 #[test]
