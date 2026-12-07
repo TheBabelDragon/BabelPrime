@@ -1,4 +1,10 @@
-//! Prime-field arithmetic modulo an odd prime `p`.
+//! Modular residue arithmetic used as a **prime-field** element type.
+//!
+//! `FieldElement` stores a value reduced modulo an odd modulus. The type is
+//! named and documented as a prime-field element because elliptic-curve
+//! callers construct moduli only through `Curve::new`, which enforces the
+//! primality policy (Miller–Rabin probable-prime checks). Ordinary field
+//! operations do **not** re-check primality.
 //!
 //! Arithmetic uses `num_bigint::BigUint` and is **not** constant-time.
 //! Suitable for research / verification, not production secret-key handling.
@@ -8,7 +14,12 @@ use num_traits::{One, Zero};
 
 use crate::error::{CurveError, Result};
 
-/// Element of the prime field \(\mathbb{F}_p\).
+/// Residue class modulo an odd integer, used as an element of \(\mathbb{F}_p\)
+/// once the modulus has been validated as a probable prime by `Curve::new`.
+///
+/// Construction via `FieldElement::new` only rejects even / too-small moduli;
+/// it does not prove primality. Curve construction is the authoritative
+/// primality gate for this crate.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldElement {
     pub(crate) value: BigUint,
@@ -18,7 +29,7 @@ pub struct FieldElement {
 impl FieldElement {
     /// Construct a field element reduced modulo `modulus`.
     /// Does not verify that `modulus` is prime; callers that require a prime
-    /// must validate separately.
+    /// must validate separately (see `Curve::new`).
     pub fn new(value: BigUint, modulus: BigUint) -> Result<Self> {
         if modulus < BigUint::from(5u32) || (&modulus & BigUint::one()) == BigUint::zero() {
             return Err(CurveError::InvalidModulus);
@@ -119,9 +130,7 @@ impl FieldElement {
 
     fn same_field(&self, other: &Self) -> Result<()> {
         if self.modulus != other.modulus {
-            return Err(CurveError::InvalidParameters(
-                "field modulus mismatch".into(),
-            ));
+            return Err(CurveError::InvalidParameters("field modulus mismatch".into()));
         }
         Ok(())
     }
@@ -129,7 +138,6 @@ impl FieldElement {
 
 /// Extended Euclidean modular inverse. Returns `None` if gcd ≠ 1.
 pub fn mod_inverse(a: &BigUint, m: &BigUint) -> Option<BigUint> {
-    // Convert to signed via num-integer style iterative EEA on BigInt.
     use num_bigint::BigInt;
     use num_traits::Signed;
 
@@ -154,7 +162,6 @@ pub fn mod_inverse(a: &BigUint, m: &BigUint) -> Option<BigUint> {
     if t.is_negative() {
         t += BigInt::from(m.clone());
     }
-    // t is non-negative and < m
     let (_sign, bytes) = t.to_bytes_be();
     Some(BigUint::from_bytes_be(&bytes))
 }
@@ -183,8 +190,8 @@ mod tests {
     fn field_add_mul() {
         let a = FieldElement::new(BigUint::from(10u32), p17()).unwrap();
         let b = FieldElement::new(BigUint::from(15u32), p17()).unwrap();
-        assert_eq!(a.add(&b).unwrap().value, BigUint::from(8u32)); // 25 % 17
-        assert_eq!(a.mul(&b).unwrap().value, BigUint::from(14u32)); // 150 % 17
+        assert_eq!(a.add(&b).unwrap().value, BigUint::from(8u32));
+        assert_eq!(a.mul(&b).unwrap().value, BigUint::from(14u32));
     }
 
     #[test]
