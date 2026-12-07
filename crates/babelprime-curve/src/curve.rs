@@ -6,6 +6,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{CurveError, Result};
 use crate::field::FieldElement;
+use babelprime_primality::{miller_rabin, PrimalityStatus};
+
+/// Default Miller–Rabin rounds for modulus primality policy.
+pub const MODULUS_MR_ROUNDS: u32 = 32;
+
+/// Fixed seed for deterministic modulus primality checks.
+pub const MODULUS_MR_SEED: u64 = 0xC0_FF_EE_42;
 
 /// Short Weierstrass curve parameters over a prime field.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,19 +29,28 @@ pub struct Curve {
 }
 
 impl Curve {
-    /// Construct and validate a nonsingular short Weierstrass curve.
+    /// Construct and validate a nonsingular short Weierstrass curve over a
+    /// **probable prime** field.
+    ///
+    /// Primality policy: the modulus must be an odd integer `> 3` and must
+    /// pass Miller–Rabin with [`MODULUS_MR_ROUNDS`] rounds (deterministic seed
+    /// [`MODULUS_MR_SEED`]). Status must be `ProvenPrime` or `ProbablePrime`;
+    /// `Composite` and `Undetermined` are rejected. Primality is checked once
+    /// at construction; field arithmetic does not re-validate.
     pub fn new(p: BigUint, a: BigUint, b: BigUint) -> Result<Self> {
         if p < BigUint::from(5u32) || (&p & BigUint::one()) == BigUint::zero() {
             return Err(CurveError::InvalidModulus);
         }
+        let evidence = miller_rabin(&p, MODULUS_MR_ROUNDS, MODULUS_MR_SEED)
+            .map_err(|_| CurveError::PrimalityUndetermined)?;
+        match evidence.status {
+            PrimalityStatus::ProvenPrime | PrimalityStatus::ProbablePrime { .. } => {}
+            PrimalityStatus::Composite => return Err(CurveError::CompositeModulus),
+            PrimalityStatus::Undetermined => return Err(CurveError::PrimalityUndetermined),
+        }
         let a = a % &p;
         let b = b % &p;
-        let curve = Self {
-            p,
-            a,
-            b,
-            name: None,
-        };
+        let curve = Self { p, a, b, name: None };
         curve.validate_nonsingular()?;
         Ok(curve)
     }
@@ -49,15 +65,12 @@ impl Curve {
         let p = &self.p;
         let a = &self.a;
         let b = &self.b;
-        // 4 a^3
         let a2 = (a * a) % p;
         let a3 = (&a2 * a) % p;
         let four_a3 = (&a3 * BigUint::from(4u32)) % p;
-        // 27 b^2
         let b2 = (b * b) % p;
         let twenty_seven_b2 = (&b2 * BigUint::from(27u32)) % p;
         let inner = (four_a3 + twenty_seven_b2) % p;
-        // -16 * inner  mod p
         let sixteen = BigUint::from(16u32);
         let neg_sixteen = (p - (sixteen % p)) % p;
         (neg_sixteen * inner) % p
@@ -75,7 +88,6 @@ impl Curve {
         if x >= &self.p || y >= &self.p {
             return false;
         }
-        // y^2 == x^3 + a x + b  (mod p)
         let y2 = (y * y) % &self.p;
         let x2 = (x * x) % &self.p;
         let x3 = (&x2 * x) % &self.p;
@@ -95,14 +107,24 @@ mod tests {
 
     #[test]
     fn secp_like_nonsingular() {
-        // y^2 = x^3 + 7 over a small prime
         let c = Curve::new(BigUint::from(17u32), BigUint::zero(), BigUint::from(7u32)).unwrap();
         assert!(!c.discriminant().is_zero());
     }
 
     #[test]
+    fn composite_modulus_rejected() {
+        let r = Curve::new(BigUint::from(15u32), BigUint::from(1u32), BigUint::from(1u32));
+        assert!(matches!(r, Err(CurveError::CompositeModulus)));
+    }
+
+    #[test]
+    fn small_prime_accepted() {
+        let c = Curve::new(BigUint::from(17u32), BigUint::zero(), BigUint::from(7u32)).unwrap();
+        assert_eq!(c.p, BigUint::from(17u32));
+    }
+
+    #[test]
     fn singular_rejected() {
-        // y^2 = x^3  (a=0,b=0) is singular
         let r = Curve::new(BigUint::from(17u32), BigUint::zero(), BigUint::zero());
         assert!(matches!(r, Err(CurveError::SingularCurve)));
     }
@@ -110,7 +132,6 @@ mod tests {
     #[test]
     fn point_on_curve() {
         let c = Curve::new(BigUint::from(17u32), BigUint::zero(), BigUint::from(7u32)).unwrap();
-        // Find a point by search
         let mut found = false;
         for x in 0u32..17 {
             for y in 0u32..17 {
