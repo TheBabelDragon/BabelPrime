@@ -162,8 +162,9 @@ impl EcdlpInstance {
             AffinePoint::Finite { x, y } => {
                 validate_point(&params.curve, &x, &y, Some(&order))?;
                 let g = JacobianPoint::from_affine(&params.curve, x, y)?;
-                if !g.has_exact_order(&order) {
-                    return Err(CurveError::ExactOrderFailed);
+                match g.has_exact_order(&order)? {
+                    true => {}
+                    false => return Err(CurveError::ExactOrderFailed),
                 }
                 g
             }
