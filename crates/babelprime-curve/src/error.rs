@@ -26,11 +26,21 @@ pub enum CurveError {
     #[error("scalar is out of valid range")]
     ScalarOutOfRange,
 
-    #[error("point is not in the claimed subgroup")]
+    /// Order of the point divides the claimed `n`, but that does **not**
+    /// prove the point lies in a unique cyclic subgroup of order `n`
+    /// when cofactor > 1. Used by subgroup membership checks.
+    #[error("point is not in the claimed subgroup (order does not divide n)")]
     NotInSubgroup,
 
-    #[error("point does not have the claimed exact order")]
+    /// Exact-order validation failed: either `nP ≠ O`, or `(n/q)P = O`
+    /// for some prime divisor `q` of `n` (proper divisor order).
+    #[error("point does not have the claimed exact order n")]
     ExactOrderFailed,
+
+    /// Distinct prime divisors of `n` could not be fully determined.
+    /// Exact order is **not** claimed when factorization is incomplete.
+    #[error("cannot verify exact order: complete factorization of n is unavailable")]
+    ExactOrderFactorizationUnavailable,
 
     #[error("invalid generator: order check failed")]
     InvalidGenerator,
