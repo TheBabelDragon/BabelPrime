@@ -246,10 +246,7 @@ mod tests {
             subgroup_order: "1".into(),
             notes: None,
         };
-        assert!(matches!(
-            inst.validate(),
-            Err(CurveError::UnsupportedSchema(_))
-        ));
+        assert!(matches!(inst.validate(), Err(CurveError::UnsupportedSchema(_))));
     }
 
     #[test]
