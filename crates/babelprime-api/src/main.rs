@@ -2,8 +2,8 @@
 
 use babelprime_core::{
     factor_to_json, load_named_curve, parse_biguint, point_to_uncompressed_hex, primality_to_json,
-    validate_point, verify_json, AffinePoint, CurveCommandResult, CurveDescriptor, FactorJobConfig,
-    JacobianPoint, PublicPoint, VERSION,
+    validate_point, validate_point_exact_order, verify_json, AffinePoint, CurveCommandResult,
+    CurveDescriptor, FactorJobConfig, JacobianPoint, PublicPoint, VERSION,
 };
 use clap::{Parser, Subcommand};
 use std::io::{self, Read};
@@ -226,11 +226,19 @@ fn curve_check_subgroup(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResul
         Ok(v) => v,
         Err(e) => return CurveCommandResult::err(e.to_string()),
     };
-    match validate_point(&params.curve, &x, &y, Some(&params.order)) {
+    if params.cofactor != parse_biguint("1").expect("1") {
+        return CurveCommandResult::err(String::from(
+            "check-subgroup requires cofactor 1 for exact-order claims; use a dedicated API for h>1",
+        ));
+    }
+    match validate_point_exact_order(&params.curve, &x, &y, &params.order) {
         Ok(()) => CurveCommandResult::ok(serde_json::json!({
             "on_curve": true,
             "in_subgroup": true,
-            "order_divides": format!("0x{}", params.order.to_str_radix(16)),
+            "exact_order": true,
+            "cofactor": "0x1",
+            "order": format!("0x{}", params.order.to_str_radix(16)),
+            "assumption": "cofactor=1; nP=O and P!=O implies exact order n when n is prime",
         })),
         Err(e) => CurveCommandResult::err(e.to_string()),
     }
@@ -271,15 +279,14 @@ fn main() {
                 }
             }
         }
-        Commands::Primality { input, rounds, seed } => {
-            match primality_to_json(&input, rounds, seed) {
-                Ok(out) => println!("{out}"),
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    process::exit(1);
-                }
+        Commands::Primality { input, rounds, seed } => match primality_to_json(&input, rounds, seed)
+        {
+            Ok(out) => println!("{out}"),
+            Err(e) => {
+                eprintln!("error: {e}");
+                process::exit(1);
             }
-        }
+        },
         Commands::Verify { file } => {
             let data = if let Some(path) = file {
                 std::fs::read_to_string(path).unwrap_or_else(|e| {
