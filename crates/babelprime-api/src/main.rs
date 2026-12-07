@@ -279,14 +279,15 @@ fn main() {
                 }
             }
         }
-        Commands::Primality { input, rounds, seed } => match primality_to_json(&input, rounds, seed)
-        {
-            Ok(out) => println!("{out}"),
-            Err(e) => {
-                eprintln!("error: {e}");
-                process::exit(1);
+        Commands::Primality { input, rounds, seed } => {
+            match primality_to_json(&input, rounds, seed) {
+                Ok(out) => println!("{out}"),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    process::exit(1);
+                }
             }
-        },
+        }
         Commands::Verify { file } => {
             let data = if let Some(path) = file {
                 std::fs::read_to_string(path).unwrap_or_else(|e| {
