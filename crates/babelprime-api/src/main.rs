@@ -149,10 +149,7 @@ fn curve_validate(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResult {
         Ok(()) => {
             let pt = PublicPoint::from_affine(
                 curve_id,
-                &AffinePoint::Finite {
-                    x: x.clone(),
-                    y: y.clone(),
-                },
+                &AffinePoint::Finite { x: x.clone(), y: y.clone() },
             );
             CurveCommandResult::ok(serde_json::json!({
                 "on_curve": true,
@@ -274,17 +271,15 @@ fn main() {
                 }
             }
         }
-        Commands::Primality {
-            input,
-            rounds,
-            seed,
-        } => match primality_to_json(&input, rounds, seed) {
-            Ok(out) => println!("{out}"),
-            Err(e) => {
-                eprintln!("error: {e}");
-                process::exit(1);
+        Commands::Primality { input, rounds, seed } => {
+            match primality_to_json(&input, rounds, seed) {
+                Ok(out) => println!("{out}"),
+                Err(e) => {
+                    eprintln!("error: {e}");
+                    process::exit(1);
+                }
             }
-        },
+        }
         Commands::Verify { file } => {
             let data = if let Some(path) = file {
                 std::fs::read_to_string(path).unwrap_or_else(|e| {
@@ -313,15 +308,10 @@ fn main() {
             let result = match action {
                 CurveAction::Info { curve } => curve_info(&curve),
                 CurveAction::Validate { curve, x, y } => curve_validate(&curve, &x, &y),
-                CurveAction::Multiply {
-                    curve,
-                    scalar,
-                    x,
-                    y,
-                } => curve_multiply(&curve, &scalar, x.as_deref(), y.as_deref()),
-                CurveAction::CheckSubgroup { curve, x, y } => {
-                    curve_check_subgroup(&curve, &x, &y)
+                CurveAction::Multiply { curve, scalar, x, y } => {
+                    curve_multiply(&curve, &scalar, x.as_deref(), y.as_deref())
                 }
+                CurveAction::CheckSubgroup { curve, x, y } => curve_check_subgroup(&curve, &x, &y),
             };
             print_json(&result);
             if !result.success {
