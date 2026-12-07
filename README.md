@@ -6,7 +6,7 @@ BabelPrime provides a modular classical factorization system with independently 
 
 > **Honest scope statement:** BabelPrime does **not** claim polynomial-time classical integer factorization. General-purpose classical factoring remains subexponential (and in practice exponential for hard instances). Primality testing, by contrast, is in P.
 
-## Features (v0.2 factorization — preserved in v0.3)
+## Features (v0.4)
 
 - Arbitrary-precision integers (via `num-bigint`)
 - Small-prime trial division (including boundary primes such as 251)
@@ -16,22 +16,21 @@ BabelPrime provides a modular classical factorization system with independently 
 - Pollard rho (reproducible seeds, bounded retries)
 - Pollard p−1 (underflow-safe)
 - **ECM Stage 1** (Montgomery projective arithmetic, Suyama parametrization, deterministic curve seeds, B1 bound, operation budgets)
+- **ECM Stage 2** (Brent–Suyama product schedule, B2 bound, batched GCD with isolation)
 - Algorithm dispatch with wall-clock timeout and operation budgets
 - Recursive factor decomposition
 - Versioned, independently verifiable JSON result schema
 - Deterministic job configuration and full config hashing
 - Independent structural verification crate
-- **Job-level and ECM curve-boundary checkpoint/resume** with SHA-256 integrity digests (corruption detection, not authenticity)
+- **Job-level, ECM curve-boundary, and mid-curve scalar-mul checkpoint/resume**
+- **SHA-256 integrity** and optional **HMAC-SHA-256 authenticity** (key from env/file only)
 
-### Explicitly *not* operational in factorization (v0.2/v0.3)
+### Explicitly *not* operational
 
-- ECM Stage 2
 - Quadratic sieve
 - General Number Field Sieve (GNFS)
 - Distributed relation collection
 - Quantum order-finding backend
-- Mid-curve scalar-multiplication resume (checkpoints are curve-boundary only)
-- Checkpoint authenticity (MAC/signature)
 
 Interfaces for later algorithms remain stubs.
 
@@ -53,8 +52,6 @@ cargo run -p babelprime-api -- curve validate --curve secp256k1 <x> <y>
 cargo run -p babelprime-api -- curve multiply --curve secp256k1 <scalar>
 cargo run -p babelprime-api -- curve check-subgroup --curve secp256k1 <x> <y>
 ```
-
-`check-subgroup` claims exact order only when cofactor is 1 (as for secp256k1). For `h > 1`, `nP = O` alone is not enough.
 
 ### Explicit non-goals (curve)
 
@@ -87,9 +84,14 @@ cargo build --release
 cargo run -p babelprime-api -- factor 143
 cargo run -p babelprime-api -- factor 0xC27
 
-# Factor with ECM Stage 1 and optional checkpoint
-cargo run -p babelprime-api -- factor 455839 --ecm --ecm-b1 200 --ecm-curves 40 --checkpoint /tmp/job.ckpt
+# Factor with ECM Stage 1 + Stage 2 and optional checkpoint
+cargo run -p babelprime-api -- factor 455839 --ecm --ecm-b1 200 --ecm-b2 5000 --ecm-curves 40 --checkpoint /tmp/job.ckpt
 cargo run -p babelprime-api -- factor 455839 --ecm --resume /tmp/job.ckpt
+
+# Authenticated checkpoints (key never on argv)
+export BABELPRIME_CHECKPOINT_KEY="$(openssl rand -hex 32)"
+cargo run -p babelprime-api -- factor 455839 --ecm --checkpoint /tmp/job.ckpt \
+  --checkpoint-auth required --checkpoint-key-id primary
 
 # Primality test
 cargo run -p babelprime-api -- primality 18446744073709551557

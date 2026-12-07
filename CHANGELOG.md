@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.4.0] – 2026-12-07
+
+### Added
+
+- **ECM Stage 2** (Brent–Suyama style): B2 bound, prime/product schedule, batched GCD with isolation when GCD equals the modulus. Outcomes distinguish Stage-1 vs Stage-2 factors.
+- **Mid-curve scalar-multiplication checkpoint/resume**: versioned `ScalarMulState` (modulus, curve identity, ladder points, bit index). Resume at the next unprocessed bit with full parameter validation.
+- **Checkpoint authenticity**: optional HMAC-SHA-256 with domain separation, key ids, constant-time compare. Modes: `integrity-only` (default) and `required`. Keys from env/file only.
+- CLI: `--ecm-b2`, `--checkpoint-interval`, `--checkpoint-auth`, `--checkpoint-key-id`.
+- `FactorJobConfig.ecm_b2`, `checkpoint_auth`, `checkpoint_key_id`; config hash includes B2 and auth policy.
+- Checkpoint schema version **0.3.0** with migration for **0.2.0** integrity-only envelopes.
+- Algorithm version **0.3.0**.
+
+### Changed
+
+- `EcmOutcome` now reports `Stage1Factor` / `Stage2Factor` / `NoFactor` / `Interrupted` / `InvalidConfig`.
+- `future::ecm_stage2_available()` returns `true`.
+
+### Explicit non-goals (unchanged)
+
+- Quadratic sieve, GNFS, distributed collection, quantum backends, ECDLP solver.
+
 ## [0.2.0] – 2026-11-26
 
 ### Added

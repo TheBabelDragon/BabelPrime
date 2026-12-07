@@ -2,8 +2,8 @@
 
 pub use babelprime_arithmetic::*;
 pub use babelprime_checkpoint::{
-    load_checkpoint, save_checkpoint, CheckpointConfig, CheckpointEnvelope, CheckpointError,
-    CHECKPOINT_SCHEMA_VERSION,
+    load_checkpoint, load_checkpoint_with_auth, save_checkpoint, AuthKey, AuthKeyProvider,
+    AuthMode, CheckpointConfig, CheckpointEnvelope, CheckpointError, CHECKPOINT_SCHEMA_VERSION,
 };
 pub use babelprime_curve::{
     load_named_curve, parse_biguint, point_to_uncompressed_hex, secp256k1_curve, validate_point,
@@ -12,8 +12,9 @@ pub use babelprime_curve::{
     Secp256k1Params, ValidatedEcdlpInstance, CURVE_VERSION, ECDLP_SCHEMA_VERSION,
 };
 pub use babelprime_ecm::{
-    ecm_stage1, try_ecm_factor, EcmCheckpointState, EcmError, EcmOutcome, EcmParams,
-    ECM_ALGORITHM_ID,
+    ecm_run, ecm_stage1, try_ecm_factor, EcmCheckpointState, EcmError, EcmOutcome, EcmParams,
+    EcmStage, ScalarMulState, ECM_ALGORITHM_ID, ECM_ALGORITHM_VERSION, ECM_STAGE1_ID,
+    ECM_STAGE2_ID,
 };
 pub use babelprime_factor::{
     factorize, factorize_str, future, Completeness, ExecutionMetadata, FactorError,
@@ -54,7 +55,9 @@ mod tests {
     #[test]
     fn ecm_available() {
         assert!(future::ecm_available());
-        assert!(!future::ecm_stage2_available());
+        assert!(future::ecm_stage2_available());
         assert!(future::checkpoint_resume_available());
+        assert!(future::checkpoint_auth_available());
+        assert!(future::mid_curve_resume_available());
     }
 }
