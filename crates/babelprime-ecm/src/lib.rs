@@ -9,8 +9,11 @@ mod stage2;
 mod util;
 
 #[cfg(test)]
-#[path = "tests_mod.rs"]
-mod tests;
+#[path = "tests_a.rs"]
+mod tests_a;
+#[cfg(test)]
+#[path = "tests_b.rs"]
+mod tests_b;
 
 pub use run::{ecm_run, ecm_stage1, try_ecm_factor};
 
