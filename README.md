@@ -1,85 +1,26 @@
 # BabelPrime
 
-**Verifiable arbitrary-precision integer factorization and primality research engine.**
+Arbitrary-precision integer factorization, primality testing, and elliptic-curve research engine.
 
-BabelPrime provides a modular classical factorization system with independently verifiable results, algorithm selection under explicit resource budgets, and interfaces for future distributed and quantum backends.
+## Elliptic-curve foundation (v0.3)
 
-> **Honest scope statement:** BabelPrime does **not** claim polynomial-time classical integer factorization. General-purpose classical factoring remains subexponential (and in practice exponential for hard instances). Primality testing, by contrast, is in P.
+`babelprime-curve` provides research-grade short-Weierstrass arithmetic:
 
-## Features (v0.2.0)
+- Probable-prime field moduli via Miller–Rabin (deterministic seed for reproducibility;
+  optional randomized path for external moduli). Probable primes are **not** upgraded to proven primes.
+- Private curve parameters; construction always validates modulus + nonsingularity.
+- Jacobian group operations (add, double, scalar mul) — **not** constant-time.
+- secp256k1 SEC 2 parameters, generator validation, and known-answer tests.
+- ECDLP **instance validation** schema (no solver in v0.3).
 
-- Arbitrary-precision integers (via `num-bigint`)
-- Small-prime trial division (including boundary primes such as 251)
-- Perfect-power detection
-- GCD and modular arithmetic
-- Miller–Rabin probable-prime testing with explicit assurance metadata
-- Pollard rho (reproducible seeds, bounded retries)
-- Pollard p−1 (underflow-safe)
-- **ECM Stage 1** (Montgomery projective arithmetic, Suyama parametrization, deterministic curve seeds, B1 bound, operation budgets)
-- Algorithm dispatch with wall-clock timeout and operation budgets
-- Recursive factor decomposition
-- Versioned, independently verifiable JSON result schema
-- Deterministic job configuration and full config hashing
-- Independent structural verification crate
-- **Job-level and ECM curve-boundary checkpoint/resume** with SHA-256 integrity digests (corruption detection, not authenticity)
+CLI:
 
-### Explicitly *not* operational in v0.2
-
-- ECM Stage 2
-- Quadratic sieve
-- General Number Field Sieve (GNFS)
-- Distributed relation collection
-- Quantum order-finding backend
-- Mid-curve scalar-multiplication resume (checkpoints are curve-boundary only)
-- Checkpoint authenticity (MAC/signature)
-
-Interfaces for later algorithms remain stubs.
-
-## What the verifier proves
-
-`babelprime-verify` performs **structural reconstruction only**:
-
-- every listed factor divides the input;
-- product of factors (× remaining cofactor) equals the input;
-- completeness, verification status, and remaining cofactor are consistent;
-- complete results do not list composite-status factors.
-
-It does **not** issue primality certificates. Probable primes remain labelled as such. Use `recheck_primality` for an independent Miller–Rabin re-evaluation.
-
-## Architecture ownership
-
-BabelPrime owns factorization, primality testing, arbitrary-precision interfaces for factoring, algorithm selection, job/result schemas, and factorization-specific benchmarking. It does **not** own general execution authorization, typed state frameworks, tensor infrastructure, or other BabelDragon research domains. There are no mandatory dependencies on other BabelDragon repositories.
-
-## Quick start
-
-```bash
-# Build (Rust 1.70+)
-cargo build --release
-
-# Factor an integer (stdout is always JSON)
-cargo run -p babelprime-api -- factor 143
-cargo run -p babelprime-api -- factor 0xC27
-
-# Factor with ECM Stage 1 and optional checkpoint
-cargo run -p babelprime-api -- factor 455839 --ecm --ecm-b1 200 --ecm-curves 40 --checkpoint /tmp/job.ckpt
-cargo run -p babelprime-api -- factor 455839 --ecm --resume /tmp/job.ckpt
-
-# Primality test
-cargo run -p babelprime-api -- primality 18446744073709551557
-
-# Verify a result JSON
-cargo run -p babelprime-api -- factor 91 | cargo run -p babelprime-api -- verify
+```
+babelprime curve info --curve secp256k1
+babelprime curve validate --curve secp256k1 <x> <y>
+babelprime curve multiply --curve secp256k1 <scalar>
+babelprime curve check-subgroup --curve secp256k1 <x> <y>
 ```
 
-## Documentation
-
-- [ARCHITECTURE.md](docs/ARCHITECTURE.md)
-- [ALGORITHMS.md](docs/ALGORITHMS.md)
-- [RESULT_SCHEMA.md](docs/RESULT_SCHEMA.md)
-- [SECURITY.md](docs/SECURITY.md)
-- [CONTRIBUTING.md](CONTRIBUTING.md)
-- [CHANGELOG.md](CHANGELOG.md)
-
-## License
-
-MIT
+**Not provided:** production ECDLP solvers, constant-time crypto, wallets, or secp256k1 private-key recovery claims.
+Integer factorization and ECDLP remain separate subsystems.
