@@ -5,6 +5,12 @@ pub use babelprime_checkpoint::{
     load_checkpoint, save_checkpoint, CheckpointConfig, CheckpointEnvelope, CheckpointError,
     CHECKPOINT_SCHEMA_VERSION,
 };
+pub use babelprime_curve::{
+    load_named_curve, parse_biguint, point_to_uncompressed_hex, secp256k1_curve, validate_point,
+    validate_point_exact_order, validate_secp256k1_point, AffinePoint, Curve, CurveCommandResult,
+    CurveDescriptor, CurveError, EcdlpInstance, FieldElement, JacobianPoint, PublicPoint,
+    Secp256k1Params, ValidatedEcdlpInstance, CURVE_VERSION, ECDLP_SCHEMA_VERSION,
+};
 pub use babelprime_ecm::{
     ecm_stage1, try_ecm_factor, EcmCheckpointState, EcmError, EcmOutcome, EcmParams,
     ECM_ALGORITHM_ID,

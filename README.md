@@ -6,7 +6,7 @@ BabelPrime provides a modular classical factorization system with independently 
 
 > **Honest scope statement:** BabelPrime does **not** claim polynomial-time classical integer factorization. General-purpose classical factoring remains subexponential (and in practice exponential for hard instances). Primality testing, by contrast, is in P.
 
-## Features (v0.2.0)
+## Features (v0.2 factorization — preserved in v0.3)
 
 - Arbitrary-precision integers (via `num-bigint`)
 - Small-prime trial division (including boundary primes such as 251)
@@ -23,7 +23,7 @@ BabelPrime provides a modular classical factorization system with independently 
 - Independent structural verification crate
 - **Job-level and ECM curve-boundary checkpoint/resume** with SHA-256 integrity digests (corruption detection, not authenticity)
 
-### Explicitly *not* operational in v0.2
+### Explicitly *not* operational in factorization (v0.2/v0.3)
 
 - ECM Stage 2
 - Quadratic sieve
@@ -34,6 +34,33 @@ BabelPrime provides a modular classical factorization system with independently 
 - Checkpoint authenticity (MAC/signature)
 
 Interfaces for later algorithms remain stubs.
+
+## Elliptic-curve foundation (v0.3)
+
+`babelprime-curve` provides research-grade short-Weierstrass arithmetic over probable-prime fields:
+
+- **Prime-modulus policy:** Miller–Rabin at construction (`Curve::new` deterministic seed for reproducibility; optional `Curve::new_randomized`). Probable primes are **never** upgraded to proven primes. Fixed-seed MR is a reproducibility policy, not an independent-random-witness error bound.
+- **Private curve parameters:** no unchecked struct literals or `Deserialize` bypass; wire format re-validates via `CurveParamsDto`.
+- Jacobian point addition, doubling, and scalar multiplication — **not constant-time**.
+- secp256k1 SEC 2 parameters, generator validation, 2G known-answer tests.
+- ECDLP **instance validation** schema only (no discrete-log solver).
+
+### Curve CLI
+
+```bash
+cargo run -p babelprime-api -- curve info --curve secp256k1
+cargo run -p babelprime-api -- curve validate --curve secp256k1 <x> <y>
+cargo run -p babelprime-api -- curve multiply --curve secp256k1 <scalar>
+cargo run -p babelprime-api -- curve check-subgroup --curve secp256k1 <x> <y>
+```
+
+`check-subgroup` claims exact order only when cofactor is 1 (as for secp256k1). For `h > 1`, `nP = O` alone is not enough.
+
+### Explicit non-goals (curve)
+
+- Production ECDLP solvers or practical secp256k1 private-key recovery
+- Constant-time / side-channel-safe arithmetic
+- Wallet, signing, key storage, or transaction handling
 
 ## What the verifier proves
 
