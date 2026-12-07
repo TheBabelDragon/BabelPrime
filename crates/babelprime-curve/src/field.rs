@@ -34,10 +34,7 @@ impl FieldElement {
         if modulus < BigUint::from(5u32) || (&modulus & BigUint::one()) == BigUint::zero() {
             return Err(CurveError::InvalidModulus);
         }
-        Ok(Self {
-            value: value % &modulus,
-            modulus,
-        })
+        Ok(Self { value: value % &modulus, modulus })
     }
 
     /// Zero element in this field.
@@ -77,20 +74,14 @@ impl FieldElement {
         } else {
             &self.modulus - (&other.value - &self.value)
         };
-        Ok(Self {
-            value: v,
-            modulus: self.modulus.clone(),
-        })
+        Ok(Self { value: v, modulus: self.modulus.clone() })
     }
 
     pub fn neg(&self) -> Self {
         if self.value.is_zero() {
             self.clone()
         } else {
-            Self {
-                value: &self.modulus - &self.value,
-                modulus: self.modulus.clone(),
-            }
+            Self { value: &self.modulus - &self.value, modulus: self.modulus.clone() }
         }
     }
 
@@ -115,10 +106,7 @@ impl FieldElement {
             return Err(CurveError::NoInverse);
         }
         let inv = mod_inverse(&self.value, &self.modulus).ok_or(CurveError::NoInverse)?;
-        Ok(Self {
-            value: inv,
-            modulus: self.modulus.clone(),
-        })
+        Ok(Self { value: inv, modulus: self.modulus.clone() })
     }
 
     pub fn pow(&self, exp: &BigUint) -> Self {
