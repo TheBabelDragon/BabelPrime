@@ -54,6 +54,7 @@ pub(crate) fn derive_sigma(n: &BigUint, curve_seed: u64) -> BigUint {
     (BigUint::from_bytes_be(&bytes) % &range) + BigUint::from(6u32)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn make_scalar_state(
     n: &BigUint,
     curve_index: u32,
