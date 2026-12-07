@@ -1,7 +1,7 @@
 //! ECM unit tests (part C — conclusive Stage 2 / resource bounds).
 use super::*;
 use babelprime_checkpoint::load_checkpoint;
-use num_traits::{One, Zero};
+use num_traits::Zero;
 
 #[test]
 fn stage2_mid_prime_interrupt_and_resume() {
