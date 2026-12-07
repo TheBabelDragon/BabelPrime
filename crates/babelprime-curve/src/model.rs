@@ -124,14 +124,9 @@ impl PublicPoint {
                     .y
                     .as_ref()
                     .ok_or_else(|| CurveError::EcdlpValidation("finite point missing y".into()))?;
-                Ok(AffinePoint::Finite {
-                    x: parse_biguint(x)?,
-                    y: parse_biguint(y)?,
-                })
+                Ok(AffinePoint::Finite { x: parse_biguint(x)?, y: parse_biguint(y)? })
             }
-            other => Err(CurveError::EcdlpValidation(format!(
-                "unknown point_type: {other}"
-            ))),
+            other => Err(CurveError::EcdlpValidation(format!("unknown point_type: {other}"))),
         }
     }
 }
@@ -202,19 +197,11 @@ pub struct CurveCommandResult {
 
 impl CurveCommandResult {
     pub fn ok(data: serde_json::Value) -> Self {
-        Self {
-            success: true,
-            error: None,
-            data: Some(data),
-        }
+        Self { success: true, error: None, data: Some(data) }
     }
 
     pub fn err(msg: impl Into<String>) -> Self {
-        Self {
-            success: false,
-            error: Some(msg.into()),
-            data: None,
-        }
+        Self { success: false, error: Some(msg.into()), data: None }
     }
 }
 
@@ -231,10 +218,7 @@ mod tests {
     fn ecdlp_instance_valid_roundtrip() {
         let gen = PublicPoint::from_affine(
             "secp256k1",
-            &AffinePoint::Finite {
-                x: generator_x(),
-                y: generator_y(),
-            },
+            &AffinePoint::Finite { x: generator_x(), y: generator_y() },
         );
         let g2 = crate::secp256k1::generator().scalar_mul(&BigUint::from(2u32));
         let tgt_aff = g2.to_affine().unwrap();
@@ -272,10 +256,7 @@ mod tests {
     fn ecdlp_rejects_off_curve_target() {
         let gen = PublicPoint::from_affine(
             "secp256k1",
-            &AffinePoint::Finite {
-                x: generator_x(),
-                y: generator_y(),
-            },
+            &AffinePoint::Finite { x: generator_x(), y: generator_y() },
         );
         let target = PublicPoint {
             schema_version: ECDLP_SCHEMA_VERSION.into(),
