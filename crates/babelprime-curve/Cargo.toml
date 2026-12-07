@@ -1,0 +1,20 @@
+[package]
+name = "babelprime-curve"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Elliptic-curve arithmetic foundation for BabelPrime (research; not constant-time)"
+
+[dependencies]
+num-bigint = { workspace = true }
+num-traits = { workspace = true }
+num-integer = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+hex = "0.4"
+
+[dev-dependencies]
+serde_json = { workspace = true }
