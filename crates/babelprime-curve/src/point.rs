@@ -139,7 +139,7 @@ impl JacobianPoint {
 
         let z2z2 = mul_mod(&other.z, &other.z, p);
         let u1 = mul_mod(&self.x, &z2z2, p);
-        let z1z1 = mul_mod(&self.z, &z1z1, p);
+        let z1z1 = mul_mod(&self.z, &self.z, p);
         let u2 = mul_mod(&other.x, &z1z1, p);
         let z2z2z2 = mul_mod(&z2z2, &other.z, p);
         let s1 = mul_mod(&self.y, &z2z2z2, p);
