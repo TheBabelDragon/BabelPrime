@@ -29,6 +29,9 @@ pub enum CurveError {
     #[error("point is not in the claimed subgroup")]
     NotInSubgroup,
 
+    #[error("point does not have the claimed exact order")]
+    ExactOrderFailed,
+
     #[error("invalid generator: order check failed")]
     InvalidGenerator,
 
@@ -46,6 +49,12 @@ pub enum CurveError {
 
     #[error("unsupported curve identifier: {0}")]
     UnsupportedCurve(String),
+
+    #[error("ECDLP instance validation failed: {0}")]
+    EcdlpValidation(String),
+
+    #[error("unsupported schema version: {0}")]
+    UnsupportedSchema(String),
 }
 
 pub type Result<T> = std::result::Result<T, CurveError>;
