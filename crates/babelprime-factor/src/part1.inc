@@ -137,6 +137,7 @@ fn run_ecm(
         b2,
         max_curves: config.ecm_max_curves,
         seed: config.seed ^ 0xEC11,
+        max_b2: babelprime_ecm::DEFAULT_MAX_B2,
     };
     let absolute_budget = config.operation_budget;
     let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
