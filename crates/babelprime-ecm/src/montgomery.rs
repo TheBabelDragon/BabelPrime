@@ -103,23 +103,39 @@ impl<'a> MontCurve<'a> {
         r0
     }
 
-    /// Interruptible scalar mul: checks budget/timeout every bit.
+    /// Interruptible, resumable scalar mul.
+    ///
+    /// On interrupt returns `Err((outcome, next_bit, r0, r1))` where `next_bit`
+    /// is the next MSB-first bit index still to process (no bit is skipped or
+    /// replayed on resume when the same state is restored).
+    #[allow(clippy::result_large_err)]
     pub fn scalar_mul_interruptible(
         &self,
         p: &Point,
         k: &BigUint,
         ops: &mut u64,
         check: &dyn Fn(u64) -> Option<EcmOutcome>,
-    ) -> Result<Point, EcmOutcome> {
+        resume: Option<(i64, Point, Point)>,
+    ) -> Result<Point, (EcmOutcome, i64, Point, Point)> {
         if k.is_zero() || p.is_infinity() {
             return Ok(Point::infinity());
         }
-        let mut r0 = Point::infinity();
-        let mut r1 = p.clone();
-        for i in (0..k.bits()).rev() {
+        let bits = k.bits() as i64;
+        let (mut next_bit, mut r0, mut r1) = if let Some((nb, a, b)) = resume {
+            (nb, a, b)
+        } else {
+            (bits - 1, Point::infinity(), p.clone())
+        };
+        if next_bit >= bits {
+            next_bit = bits - 1;
+            r0 = Point::infinity();
+            r1 = p.clone();
+        }
+        while next_bit >= 0 {
             if let Some(out) = check(*ops) {
-                return Err(out);
+                return Err((out, next_bit, r0, r1));
             }
+            let i = next_bit as u64;
             if k.bit(i) {
                 r0 = self.add(&r0, &r1, p, ops);
                 r1 = self.double(&r1, ops);
@@ -127,6 +143,7 @@ impl<'a> MontCurve<'a> {
                 r1 = self.add(&r0, &r1, p, ops);
                 r0 = self.double(&r0, ops);
             }
+            next_bit -= 1;
         }
         Ok(r0)
     }

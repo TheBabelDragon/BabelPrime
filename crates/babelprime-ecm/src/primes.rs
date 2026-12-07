@@ -2,9 +2,12 @@
 use num_bigint::BigUint;
 use num_traits::One;
 
+/// Hard ceiling for sieve size to prevent OOM (aligned with DEFAULT_MAX_B1).
+pub(crate) const SIEVE_LIMIT: u64 = 1_000_000;
+
 pub(crate) fn stage1_exponent(b1: u64) -> BigUint {
     let mut k = BigUint::one();
-    for p in primes_upto(b1) {
+    for p in primes_upto(b1.min(SIEVE_LIMIT)) {
         let mut pe = p;
         while pe.saturating_mul(p) <= b1 {
             pe = pe.saturating_mul(p);
@@ -14,7 +17,9 @@ pub(crate) fn stage1_exponent(b1: u64) -> BigUint {
     k
 }
 
+/// Bounded sieve. `limit` is clamped to SIEVE_LIMIT.
 pub(crate) fn primes_upto(limit: u64) -> Vec<u64> {
+    let limit = limit.min(SIEVE_LIMIT);
     if limit < 2 {
         return vec![];
     }
@@ -22,15 +27,15 @@ pub(crate) fn primes_upto(limit: u64) -> Vec<u64> {
     is_prime[0] = false;
     is_prime[1] = false;
     let mut p = 2u64;
-    while p * p <= limit {
+    while p.saturating_mul(p) <= limit {
         if is_prime[p as usize] {
-            let mut m = p * p;
+            let mut m = p.saturating_mul(p);
             while m <= limit {
                 is_prime[m as usize] = false;
-                m += p;
+                m = m.saturating_add(p);
             }
         }
-        p += 1;
+        p = p.saturating_add(1);
     }
     (2..=limit).filter(|&i| is_prime[i as usize]).collect()
 }
@@ -44,7 +49,7 @@ pub(crate) fn next_prime_after(after: u64) -> u64 {
     if c == 2 {
         return 2;
     }
-    if c % 2 == 0 {
+    if c.is_multiple_of(2) {
         c += 1;
     }
     loop {
@@ -65,12 +70,12 @@ fn is_prime_u64(n: u64) -> bool {
     if n == 2 || n == 3 {
         return true;
     }
-    if n % 2 == 0 || n % 3 == 0 {
+    if n.is_multiple_of(2) || n.is_multiple_of(3) {
         return false;
     }
     let mut i = 5u64;
     while i.saturating_mul(i) <= n {
-        if n % i == 0 || n % (i + 2) == 0 {
+        if n.is_multiple_of(i) || n.is_multiple_of(i + 2) {
             return false;
         }
         i = i.saturating_add(6);
