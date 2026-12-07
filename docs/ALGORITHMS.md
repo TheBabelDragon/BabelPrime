@@ -32,17 +32,17 @@ Lenstra ECM using Montgomery curves in projective (X:Z) coordinates with Suyama 
 After Stage 1 produces residual point `Q = [k]P` with
 `k = ∏_{p≤B1} p^{⌊log_p B1⌋}`, Stage 2 searches primes `q ∈ (B1, B2]`.
 
-**Algorithm (prime-by-prime Montgomery ladder):**
+**Implemented algorithm (prime-by-prime Montgomery ladder):**
 
-1. Enumerate primes strictly in `(B1, B2]`.
-2. For each prime `q`, compute `R = [q]Q` using the same Montgomery ladder as Stage 1. Every differential addition inside the ladder is supplied with a correct difference point.
-3. Accumulate the product of `Z(R)` coordinates modulo `n`.
+1. Enumerate primes strictly in `(B1, B2]` **incrementally** (no full prime list allocation).
+2. For each prime `q`, compute `R = [q]Q` using the Montgomery ladder. Every differential addition receives a correct difference point. The ladder is **interruptible and resumable** at bit granularity (mid-prime checkpoints store `r0`, `r1`, and `next_bit`).
+3. Accumulate the product of `Z(R)` coordinates modulo `n` in a fixed-size batch.
 4. Periodically compute `gcd(acc, n)`. A nontrivial proper divisor is a Stage-2 factor.
-5. If a batch GCD equals `n`, isolate individual `Z` terms by pairwise GCD until a proper factor is found or the batch is exhausted.
+5. If a batch GCD equals `n`, isolate individual `Z` terms by pairwise GCD.
 
-Requires `B2 > B1`. Memory is O(1) beyond the prime list (fixed batch buffer). All loops honour operation budget, timeout, and cancellation.
+Requires `B2 > B1`. Resource limits: `max_b1` / `max_b2` (defaults 1e6 / 1e7). Sieve memory is bounded. All loops honour operation budget and timeout.
 
-This is the classical exact Stage 2. It prioritises arithmetic correctness over the asymptotic speed of a fully optimised Brent–Suyama BSGS table.
+This is a **correctness-first** classical Stage 2. It is slower than an optimised Brent–Suyama BSGS table and is **not** a BSGS implementation.
 
 Outcomes distinguish Stage-1 factor, Stage-2 factor, no factor, interrupted, and invalid configuration.
 
