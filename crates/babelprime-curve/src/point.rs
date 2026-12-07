@@ -495,17 +495,17 @@ mod tests {
         let twelve = BigUint::from(12u32);
         assert!(p.order_divides(&six));
         assert!(p.order_divides(&twelve));
-        assert_eq!(p.has_exact_order(&six).unwrap(), true);
-        assert_eq!(p.has_exact_order(&twelve).unwrap(), false);
+        assert!(p.has_exact_order(&six).unwrap());
+        assert!(!p.has_exact_order(&twelve).unwrap());
     }
 
     #[test]
     fn exact_order_rejects_proper_divisor() {
         let c = composite_order_curve();
         let p = point_order_six(&c);
-        assert_eq!(p.has_exact_order(&BigUint::from(2u32)).unwrap(), false);
-        assert_eq!(p.has_exact_order(&BigUint::from(3u32)).unwrap(), false);
-        assert_eq!(p.has_exact_order(&BigUint::from(6u32)).unwrap(), true);
+        assert!(!p.has_exact_order(&BigUint::from(2u32)).unwrap());
+        assert!(!p.has_exact_order(&BigUint::from(3u32)).unwrap());
+        assert!(p.has_exact_order(&BigUint::from(6u32)).unwrap());
     }
 
     #[test]
@@ -515,13 +515,8 @@ mod tests {
         let twelve = BigUint::from(12u32);
         assert!(p.order_divides(&twelve));
         assert!(!p.is_infinity());
-        assert_eq!(p.has_exact_order(&twelve).unwrap(), false);
-        let r = validate_point_exact_order(
-            &c,
-            &BigUint::from(2u32),
-            &BigUint::from(3u32),
-            &twelve,
-        );
+        assert!(!p.has_exact_order(&twelve).unwrap());
+        let r = validate_point_exact_order(&c, &BigUint::from(2u32), &BigUint::from(3u32), &twelve);
         assert!(matches!(r, Err(CurveError::ExactOrderFailed)));
     }
 
@@ -529,9 +524,9 @@ mod tests {
     fn exact_order_infinity_and_trivial_n() {
         let c = composite_order_curve();
         let o = JacobianPoint::infinity(&c);
-        assert_eq!(o.has_exact_order(&BigUint::from(6u32)).unwrap(), false);
+        assert!(!o.has_exact_order(&BigUint::from(6u32)).unwrap());
         let p = point_order_six(&c);
-        assert_eq!(p.has_exact_order(&BigUint::zero()).unwrap(), false);
-        assert_eq!(p.has_exact_order(&BigUint::one()).unwrap(), false);
+        assert!(!p.has_exact_order(&BigUint::zero()).unwrap());
+        assert!(!p.has_exact_order(&BigUint::one()).unwrap());
     }
 }
