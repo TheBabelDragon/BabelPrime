@@ -1,25 +1,22 @@
-//! Modular residue arithmetic used as a **prime-field** element type.
+//! Modular residue arithmetic used under a **validated prime-field** modulus.
 //!
-//! `FieldElement` stores a value reduced modulo an odd modulus. The type is
-//! named and documented as a prime-field element because elliptic-curve
-//! callers construct moduli only through `Curve::new`, which enforces the
-//! primality policy (Miller–Rabin probable-prime checks). Ordinary field
-//! operations do **not** re-check primality.
+//! # Residue vs prime-field element
+//!
+//! `FieldElement` is a residue class modulo an odd integer. The public
+//! constructor [`FieldElement::new`] enforces the same Miller–Rabin probable-prime
+//! policy as [`crate::curve::Curve::new`]. A crate-private constructor
+//! [`FieldElement::new_unchecked_modulus`] is used only when the modulus has
+//! already been validated by `Curve::new`, so ordinary arithmetic never
+//! re-runs primality checks.
 //!
 //! Arithmetic uses `num_bigint::BigUint` and is **not** constant-time.
-//! Suitable for research / verification, not production secret-key handling.
 
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
 
 use crate::error::{CurveError, Result};
 
-/// Residue class modulo an odd integer, used as an element of \(\mathbb{F}_p\)
-/// once the modulus has been validated as a probable prime by `Curve::new`.
-///
-/// Construction via `FieldElement::new` only rejects even / too-small moduli;
-/// it does not prove primality. Curve construction is the authoritative
-/// primality gate for this crate.
+/// Residue class modulo a probable-prime modulus.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FieldElement {
     pub(crate) value: BigUint,
@@ -27,22 +24,22 @@ pub struct FieldElement {
 }
 
 impl FieldElement {
-    /// Construct a field element reduced modulo `modulus`.
-    /// Does not verify that `modulus` is prime; callers that require a prime
-    /// must validate separately (see `Curve::new`).
+    /// Public constructor: reduces `value` and **enforces** the prime-modulus
+    /// policy (odd `> 3` + Miller–Rabin via `Curve`'s policy constants).
     pub fn new(value: BigUint, modulus: BigUint) -> Result<Self> {
-        if modulus < BigUint::from(5u32) || (&modulus & BigUint::one()) == BigUint::zero() {
-            return Err(CurveError::InvalidModulus);
-        }
+        crate::curve::ensure_probable_prime_modulus(&modulus)?;
         Ok(Self { value: value % &modulus, modulus })
     }
 
-    /// Zero element in this field.
+    /// Crate-private: modulus already validated by `Curve::new`.
+    pub(crate) fn new_unchecked_modulus(value: BigUint, modulus: BigUint) -> Self {
+        Self { value: value % &modulus, modulus }
+    }
+
     pub fn zero(modulus: &BigUint) -> Result<Self> {
         Self::new(BigUint::zero(), modulus.clone())
     }
 
-    /// One element in this field.
     pub fn one(modulus: &BigUint) -> Result<Self> {
         Self::new(BigUint::one(), modulus.clone())
     }
@@ -94,13 +91,9 @@ impl FieldElement {
     }
 
     pub fn square(&self) -> Self {
-        Self {
-            value: (&self.value * &self.value) % &self.modulus,
-            modulus: self.modulus.clone(),
-        }
+        Self { value: (&self.value * &self.value) % &self.modulus, modulus: self.modulus.clone() }
     }
 
-    /// Modular inverse via extended Euclidean algorithm.
     pub fn inv(&self) -> Result<Self> {
         if self.value.is_zero() {
             return Err(CurveError::NoInverse);
@@ -110,10 +103,7 @@ impl FieldElement {
     }
 
     pub fn pow(&self, exp: &BigUint) -> Self {
-        Self {
-            value: self.value.modpow(exp, &self.modulus),
-            modulus: self.modulus.clone(),
-        }
+        Self { value: self.value.modpow(exp, &self.modulus), modulus: self.modulus.clone() }
     }
 
     fn same_field(&self, other: &Self) -> Result<()> {
@@ -124,7 +114,6 @@ impl FieldElement {
     }
 }
 
-/// Extended Euclidean modular inverse. Returns `None` if gcd ≠ 1.
 pub fn mod_inverse(a: &BigUint, m: &BigUint) -> Option<BigUint> {
     use num_bigint::BigInt;
     use num_traits::Signed;
@@ -154,7 +143,6 @@ pub fn mod_inverse(a: &BigUint, m: &BigUint) -> Option<BigUint> {
     Some(BigUint::from_bytes_be(&bytes))
 }
 
-/// Parse a decimal or 0x-prefixed hex integer string into BigUint.
 pub fn parse_biguint(s: &str) -> Result<BigUint> {
     let s = s.trim();
     if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
@@ -199,5 +187,11 @@ mod tests {
     fn parse_hex_decimal() {
         assert_eq!(parse_biguint("0x10").unwrap(), BigUint::from(16u32));
         assert_eq!(parse_biguint("255").unwrap(), BigUint::from(255u32));
+    }
+
+    #[test]
+    fn public_new_rejects_composite_modulus() {
+        let r = FieldElement::new(BigUint::from(1u32), BigUint::from(15u32));
+        assert!(matches!(r, Err(CurveError::CompositeModulus)));
     }
 }
