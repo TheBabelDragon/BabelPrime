@@ -1,3 +1,4 @@
+#![allow(clippy::too_many_arguments)]
 //! Elliptic Curve Method (ECM) — Stage 1 and Stage 2.
 //! See module docs in individual files; this crate root re-exports the API.
 
@@ -14,6 +15,9 @@ mod tests_a;
 #[cfg(test)]
 #[path = "tests_b.rs"]
 mod tests_b;
+#[cfg(test)]
+#[path = "tests_c.rs"]
+mod tests_c;
 
 pub use run::{ecm_run, ecm_stage1, try_ecm_factor};
 
@@ -233,8 +237,6 @@ pub struct Stage2CheckpointState {
     pub a24: String,
     pub q_x: String,
     pub q_z: String,
-    /// Next prime to process when no mid-prime ladder is active.
-    /// When `ladder_next_bit` is Some, this is the active prime being multiplied.
     pub next_prime: u64,
     pub b1: u64,
     pub b2: u64,
@@ -243,7 +245,6 @@ pub struct Stage2CheckpointState {
     pub operations: u64,
     pub algorithm_version: String,
     pub checkpoint_schema: String,
-    /// When present, Stage 2 was interrupted mid scalar-mul of `next_prime`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ladder_next_bit: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
