@@ -1,0 +1,45 @@
+//! Explicit arithmetic and validation errors for the curve subsystem.
+
+use thiserror::Error;
+
+/// Errors raised by finite-field or elliptic-curve operations.
+#[derive(Debug, Error, Clone, PartialEq, Eq)]
+pub enum CurveError {
+    #[error("modulus must be an odd prime greater than 3")]
+    InvalidModulus,
+
+    #[error("curve is singular (discriminant is zero)")]
+    SingularCurve,
+
+    #[error("point is not on the curve")]
+    PointNotOnCurve,
+
+    #[error("point coordinates are out of field range")]
+    CoordinateOutOfRange,
+
+    #[error("scalar is out of valid range")]
+    ScalarOutOfRange,
+
+    #[error("point is not in the claimed subgroup")]
+    NotInSubgroup,
+
+    #[error("invalid generator: order check failed")]
+    InvalidGenerator,
+
+    #[error("invalid curve parameters: {0}")]
+    InvalidParameters(String),
+
+    #[error("parse error: {0}")]
+    Parse(String),
+
+    #[error("serialization error: {0}")]
+    Serialization(String),
+
+    #[error("inverse does not exist (element not coprime to modulus)")]
+    NoInverse,
+
+    #[error("unsupported curve identifier: {0}")]
+    UnsupportedCurve(String),
+}
+
+pub type Result<T> = std::result::Result<T, CurveError>;
