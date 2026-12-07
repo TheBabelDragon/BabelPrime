@@ -1,5 +1,3 @@
-    }
-
     #[test]
     fn ecm_used_when_enabled() {
         let cfg = FactorJobConfig {
