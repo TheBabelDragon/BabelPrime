@@ -126,24 +126,41 @@ fn run_ecm(
     config: &FactorJobConfig,
     deadline: Option<Instant>,
     resume_ecm: Option<EcmCheckpointState>,
-) -> Result<Option<BigUint>, FactorError> {
+) -> Result<Option<(BigUint, EcmStage)>, FactorError> {
+    let b2 = if config.ecm_b2 > 0 {
+        Some(config.ecm_b2)
+    } else {
+        None
+    };
     let params = EcmParams {
         b1: config.ecm_b1,
+        b2,
         max_curves: config.ecm_max_curves,
         seed: config.seed ^ 0xEC11,
     };
     let absolute_budget = config.operation_budget;
     let timeout = deadline.map(|d| d.saturating_duration_since(Instant::now()));
     let input = st.remaining.to_str_radix(10);
-    let ckpt_cfg = config.checkpoint_path.as_ref().map(|p| CheckpointConfig {
-        path: p.clone(),
-        interval_ops: if config.checkpoint_interval_ops == 0 {
-            50_000
-        } else {
-            config.checkpoint_interval_ops
-        },
+    let auth_key = config.resolve_auth_key()?;
+    let ckpt_cfg = config.checkpoint_path.as_ref().map(|p| {
+        let mut c = CheckpointConfig {
+            path: p.clone(),
+            interval_ops: if config.checkpoint_interval_ops == 0 {
+                50_000
+            } else {
+                config.checkpoint_interval_ops
+            },
+            auth_mode: config.checkpoint_auth,
+            auth_key: auth_key.clone(),
+        };
+        if config.checkpoint_auth == AuthMode::Authenticated {
+            if let Some(k) = auth_key.clone() {
+                c = c.with_auth(k);
+            }
+        }
+        c
     });
-    let outcome = ecm_stage1(
+    let outcome = ecm_run(
         &st.remaining,
         &params,
         absolute_budget,
@@ -156,15 +173,24 @@ fn run_ecm(
     )
     .map_err(|e| FactorError::InvalidInput(e.to_string()))?;
     match outcome {
-        EcmOutcome::Factor(f) => {
+        EcmOutcome::Stage1Factor(f) => {
             if f <= BigUint::one() || f >= st.remaining || &st.remaining % &f != BigUint::zero() {
                 return Err(FactorError::InvalidInput("ECM returned invalid factor".into()));
             }
-            Ok(Some(f))
+            Ok(Some((f, EcmStage::Stage1)))
         }
-        EcmOutcome::NoFactor { operations, .. } | EcmOutcome::Interrupted { operations, .. } => {
+        EcmOutcome::Stage2Factor(f) => {
+            if f <= BigUint::one() || f >= st.remaining || &st.remaining % &f != BigUint::zero() {
+                return Err(FactorError::InvalidInput("ECM returned invalid factor".into()));
+            }
+            Ok(Some((f, EcmStage::Stage2)))
+        }
+        EcmOutcome::NoFactor { operations, .. }
+        | EcmOutcome::Interrupted { operations, .. } => {
             st.ops = operations.max(st.ops);
             Ok(None)
         }
+        EcmOutcome::InvalidConfig(msg) => Err(FactorError::InvalidInput(msg)),
     }
 }
+
