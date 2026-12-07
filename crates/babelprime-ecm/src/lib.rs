@@ -30,6 +30,7 @@ pub const ECM_ALGORITHM_ID: &str = "ecm";
 pub const ECM_ALGORITHM_VERSION: &str = "0.3.0";
 pub const ECM_STAGE1_ID: &str = "ecm_stage1";
 pub const ECM_STAGE2_ID: &str = "ecm_stage2";
+pub const DEFAULT_MAX_B1: u64 = 1_000_000;
 pub const DEFAULT_MAX_B2: u64 = 10_000_000;
 pub const STAGE2_BATCH_LIMIT: usize = 16;
 
@@ -50,10 +51,15 @@ pub struct EcmParams {
     pub b2: Option<u64>,
     pub max_curves: u32,
     pub seed: u64,
+    #[serde(default = "default_max_b1")]
+    pub max_b1: u64,
     #[serde(default = "default_max_b2")]
     pub max_b2: u64,
 }
 
+fn default_max_b1() -> u64 {
+    DEFAULT_MAX_B1
+}
 fn default_max_b2() -> u64 {
     DEFAULT_MAX_B2
 }
@@ -65,6 +71,7 @@ impl Default for EcmParams {
             b2: Some(100_000),
             max_curves: 20,
             seed: 0xEC11,
+            max_b1: DEFAULT_MAX_B1,
             max_b2: DEFAULT_MAX_B2,
         }
     }
@@ -77,6 +84,7 @@ impl EcmParams {
             b2: Some(10_000),
             max_curves: 10,
             seed: 0xEC11,
+            max_b1: DEFAULT_MAX_B1,
             max_b2: DEFAULT_MAX_B2,
         }
     }
@@ -87,6 +95,7 @@ impl EcmParams {
             b2: None,
             max_curves,
             seed,
+            max_b1: DEFAULT_MAX_B1,
             max_b2: DEFAULT_MAX_B2,
         }
     }
@@ -100,6 +109,17 @@ impl EcmParams {
             return Err(EcmError::InvalidParam(
                 "b1 must be >= 2 and max_curves >= 1".into(),
             ));
+        }
+        let max_b1 = if self.max_b1 == 0 {
+            DEFAULT_MAX_B1
+        } else {
+            self.max_b1
+        };
+        if self.b1 > max_b1 {
+            return Err(EcmError::InvalidParam(format!(
+                "B1 ({}) exceeds max_b1 resource limit ({max_b1})",
+                self.b1
+            )));
         }
         if let Some(b2) = self.effective_b2() {
             if b2 <= self.b1 {
@@ -156,17 +176,12 @@ impl EcmOutcome {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EcmStage {
+    #[default]
     Stage1,
     Stage2,
-}
-
-impl Default for EcmStage {
-    fn default() -> Self {
-        Self::Stage1
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -218,6 +233,8 @@ pub struct Stage2CheckpointState {
     pub a24: String,
     pub q_x: String,
     pub q_z: String,
+    /// Next prime to process when no mid-prime ladder is active.
+    /// When `ladder_next_bit` is Some, this is the active prime being multiplied.
     pub next_prime: u64,
     pub b1: u64,
     pub b2: u64,
@@ -226,6 +243,17 @@ pub struct Stage2CheckpointState {
     pub operations: u64,
     pub algorithm_version: String,
     pub checkpoint_schema: String,
+    /// When present, Stage 2 was interrupted mid scalar-mul of `next_prime`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ladder_next_bit: Option<i64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ladder_r0_x: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ladder_r0_z: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ladder_r1_x: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ladder_r1_z: Option<String>,
 }
 
 pub(crate) struct RunCtx<'a> {
@@ -237,6 +265,7 @@ pub(crate) struct RunCtx<'a> {
     pub checkpoint: Option<&'a CheckpointConfig>,
     pub input_canonical: &'a str,
     pub config_hash: &'a str,
+    /// Reserved: always false in current API; no external cancel signal is wired.
     pub cancelled: bool,
 }
 
