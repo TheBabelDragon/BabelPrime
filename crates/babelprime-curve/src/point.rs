@@ -159,11 +159,7 @@ impl JacobianPoint {
         let h3 = mul_mod(&h2, &h, p);
         let r2 = mul_mod(&r, &r, p);
         let u1h2 = mul_mod(&u1, &h2, p);
-        let x3 = sub_mod(
-            &sub_mod(&r2, &h3, p),
-            &mul_mod(&BigUint::from(2u32), &u1h2, p),
-            p,
-        );
+        let x3 = sub_mod(&sub_mod(&r2, &h3, p), &mul_mod(&BigUint::from(2u32), &u1h2, p), p);
         let y3 = {
             let t = mul_mod(&r, &sub_mod(&u1h2, &x3, p), p);
             let s1h3 = mul_mod(&s1, &h3, p);
@@ -293,14 +289,8 @@ mod tests {
         let c = small_curve();
         let o = JacobianPoint::infinity(&c);
         for pt in all_points(&c) {
-            assert_eq!(
-                o.add(&pt).unwrap().to_affine().unwrap(),
-                pt.to_affine().unwrap()
-            );
-            assert_eq!(
-                pt.add(&o).unwrap().to_affine().unwrap(),
-                pt.to_affine().unwrap()
-            );
+            assert_eq!(o.add(&pt).unwrap().to_affine().unwrap(), pt.to_affine().unwrap());
+            assert_eq!(pt.add(&o).unwrap().to_affine().unwrap(), pt.to_affine().unwrap());
         }
     }
 
@@ -316,10 +306,7 @@ mod tests {
     fn double_matches_add() {
         let c = small_curve();
         for pt in all_points(&c) {
-            assert_eq!(
-                pt.double().to_affine().unwrap(),
-                pt.add(&pt).unwrap().to_affine().unwrap()
-            );
+            assert_eq!(pt.double().to_affine().unwrap(), pt.add(&pt).unwrap().to_affine().unwrap());
         }
     }
 
@@ -400,7 +387,8 @@ mod tests {
     #[test]
     fn mismatched_curves_rejected() {
         let c1 = small_curve();
-        let c2 = Curve::new(BigUint::from(19u32), BigUint::from(1u32), BigUint::from(1u32)).unwrap();
+        let c2 =
+            Curve::new(BigUint::from(19u32), BigUint::from(1u32), BigUint::from(1u32)).unwrap();
         let p1 = all_points(&c1)[0].clone();
         let mut p2 = None;
         for x in 0u32..19 {
