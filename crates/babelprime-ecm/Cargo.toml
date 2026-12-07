@@ -5,7 +5,7 @@ edition.workspace = true
 license.workspace = true
 repository.workspace = true
 authors.workspace = true
-description = "Elliptic Curve Method (ECM) Stage 1 factorization for BabelPrime"
+description = "Elliptic Curve Method (ECM) Stage 1 and Stage 2 factorization for BabelPrime"
 
 [dependencies]
 babelprime-arithmetic = { workspace = true }
