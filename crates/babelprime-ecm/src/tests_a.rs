@@ -97,10 +97,7 @@ fn stage2_checkpoint_resume_parity() {
     };
     let interrupted =
         ecm_run(&n, &params, 60, None, Some(&cfg), None, 0, "455839", "s2par").unwrap();
-    assert!(
-        path.exists(),
-        "checkpoint file must exist after interrupt; got {interrupted:?}"
-    );
+    assert!(path.exists(), "checkpoint file must exist after interrupt; got {interrupted:?}");
     let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
     assert!(
         env.state.stage2.is_some()
