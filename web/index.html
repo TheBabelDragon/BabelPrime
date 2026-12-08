@@ -4,7 +4,6 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>BabelPrime Lab — Dashboard</title>
-  <!-- data-base is rewritten at runtime for project pages (/BabelPrime/) vs local /. -->
   <base href="./" data-base="auto" />
   <link rel="stylesheet" href="css/dashboard.css" />
 </head>
@@ -65,13 +64,18 @@
                      placeholder="e.g. 455839 or 0x6F49F" required />
             </label>
             <fieldset>
-              <legend>Algorithms (native engine)</legend>
+              <legend>Native CLI controls</legend>
+              <label class="check"><input type="checkbox" id="enable_ecm" checked /> Enable ECM (<code>--ecm</code>)</label>
+              <p class="muted" style="margin:0.35rem 0 0.5rem">The native factor command always runs a fixed pipeline: trial → perfect power → Miller–Rabin → Pollard rho → Pollard p−1, then ECM only when enabled. Checkboxes below are interest tags for documentation only.</p>
+            </fieldset>
+            <fieldset>
+              <legend>Interest tags (not individual CLI toggles)</legend>
               <label class="check"><input type="checkbox" name="alg" value="trial" checked /> Trial division</label>
+              <label class="check"><input type="checkbox" name="alg" value="miller_rabin" checked /> Miller–Rabin</label>
               <label class="check"><input type="checkbox" name="alg" value="rho" checked /> Pollard rho</label>
               <label class="check"><input type="checkbox" name="alg" value="p1" checked /> Pollard p−1</label>
               <label class="check"><input type="checkbox" name="alg" value="ecm_stage1" checked /> ECM Stage 1</label>
-              <label class="check"><input type="checkbox" name="alg" value="ecm_stage2" checked /> ECM Stage 2</label>
-              <label class="check"><input type="checkbox" name="alg" value="miller_rabin" checked /> Miller–Rabin (primality)</label>
+              <label class="check"><input type="checkbox" name="alg" value="ecm_stage2" /> ECM Stage 2 (requires B2 > B1)</label>
             </fieldset>
             <div class="row">
               <label>Seed
