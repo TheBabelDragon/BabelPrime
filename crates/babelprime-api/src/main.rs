@@ -2,10 +2,10 @@
 
 use babelprime_core::{
     factor_to_json, load_named_curve, parse_biguint, point_to_uncompressed_hex, primality_to_json,
-    validate_point, validate_point_exact_order, verify_json, AffinePoint, CurveCommandResult,
-    CurveDescriptor, FactorJobConfig, JacobianPoint, PublicPoint, VERSION,
+    validate_point, validate_point_exact_order, verify_json, AffinePoint, AuthMode,
+    CurveCommandResult, CurveDescriptor, FactorJobConfig, JacobianPoint, PublicPoint, VERSION,
 };
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 use std::io::{self, Read};
 use std::path::PathBuf;
 use std::process;
@@ -19,6 +19,16 @@ use std::process;
 struct Cli {
     #[command(subcommand)]
     command: Commands,
+}
+
+#[derive(Clone, ValueEnum)]
+enum CheckpointAuthCli {
+    /// SHA-256 integrity only (default, legacy-compatible).
+    #[value(name = "integrity-only")]
+    IntegrityOnly,
+    /// Require HMAC-SHA-256; key from BABELPRIME_CHECKPOINT_KEY or _KEY_FILE.
+    #[value(name = "required")]
+    Required,
 }
 
 #[derive(Subcommand)]
@@ -38,14 +48,26 @@ enum Commands {
         ecm: bool,
         #[arg(long, default_value_t = 2000)]
         ecm_b1: u64,
+        /// Stage 2 bound (0 = Stage 1 only). Must be > B1 when non-zero.
+        #[arg(long, default_value_t = 0)]
+        ecm_b2: u64,
         #[arg(long, default_value_t = 20)]
         ecm_curves: u32,
-        /// Write job checkpoint to this path on interruption (curve-boundary).
+        /// Write job checkpoint to this path on interruption.
         #[arg(long)]
         checkpoint: Option<String>,
-        /// Resume from this checkpoint path (required to validate; no silent fresh start).
+        /// Resume from this checkpoint path.
         #[arg(long)]
         resume: Option<String>,
+        /// Checkpoint write interval in operations (0 = default 50000).
+        #[arg(long, default_value_t = 0)]
+        checkpoint_interval: u64,
+        /// Checkpoint authenticity policy.
+        #[arg(long, value_enum, default_value_t = CheckpointAuthCli::IntegrityOnly)]
+        checkpoint_auth: CheckpointAuthCli,
+        /// Key identifier for authenticated checkpoints (secret from env/file).
+        #[arg(long)]
+        checkpoint_key_id: Option<String>,
     },
     /// Test primality (Miller–Rabin). Output is JSON.
     Primality {
@@ -71,35 +93,25 @@ enum Commands {
 
 #[derive(Subcommand)]
 enum CurveAction {
-    /// Display supported curve parameters.
     Info {
-        /// Curve identifier (default: secp256k1).
         #[arg(long, default_value = "secp256k1")]
         curve: String,
     },
-    /// Validate a public point on the named curve.
     Validate {
         #[arg(long, default_value = "secp256k1")]
         curve: String,
-        /// X coordinate (decimal or 0x hex).
         x: String,
-        /// Y coordinate (decimal or 0x hex).
         y: String,
     },
-    /// Compute scalar multiplication k * P.
     Multiply {
         #[arg(long, default_value = "secp256k1")]
         curve: String,
-        /// Scalar k (decimal or 0x hex).
         scalar: String,
-        /// Optional base point X (defaults to generator).
         #[arg(long)]
         x: Option<String>,
-        /// Optional base point Y (defaults to generator).
         #[arg(long)]
         y: Option<String>,
     },
-    /// Verify that a point lies in the prime-order subgroup.
     CheckSubgroup {
         #[arg(long, default_value = "secp256k1")]
         curve: String,
@@ -255,10 +267,18 @@ fn main() {
             mr_rounds,
             ecm,
             ecm_b1,
+            ecm_b2,
             ecm_curves,
             checkpoint,
             resume,
+            checkpoint_interval,
+            checkpoint_auth,
+            checkpoint_key_id,
         } => {
+            let auth_mode = match checkpoint_auth {
+                CheckpointAuthCli::IntegrityOnly => AuthMode::IntegrityOnly,
+                CheckpointAuthCli::Required => AuthMode::Authenticated,
+            };
             let config = FactorJobConfig {
                 seed,
                 timeout_ms,
@@ -266,9 +286,13 @@ fn main() {
                 mr_rounds,
                 enable_ecm: ecm,
                 ecm_b1,
+                ecm_b2,
                 ecm_max_curves: ecm_curves,
                 checkpoint_path: checkpoint.map(PathBuf::from),
                 resume_path: resume.map(PathBuf::from),
+                checkpoint_interval_ops: checkpoint_interval,
+                checkpoint_auth: auth_mode,
+                checkpoint_key_id,
                 ..Default::default()
             };
             match factor_to_json(&input, Some(config)) {
@@ -328,15 +352,23 @@ fn main() {
         }
         Commands::Info => {
             println!("BabelPrime {VERSION}");
-            println!("schema_version: 0.3.0");
+            println!("package_version: {VERSION}");
+            println!("result_schema_version: 0.1.0");
+            println!("algorithm_version: 0.3.0");
+            println!("checkpoint_schema_version: 0.3.0");
             println!(
-                "algorithms: trial_division, perfect_power, miller_rabin, pollard_rho, pollard_p1, ecm_stage1"
+                "algorithms: trial_division, perfect_power, miller_rabin, pollard_rho, pollard_p1, ecm_stage1, ecm_stage2"
             );
             println!("elliptic_curves: secp256k1 (arithmetic + validation; no ECDLP solver)");
             println!(
-                "future (not operational): ecm_stage2, quadratic_sieve, gnfs, quantum_order_finding, ecdlp_solver"
+                "future (not operational): quadratic_sieve, gnfs, quantum_order_finding, ecdlp_solver"
             );
-            println!("checkpoint/resume: job-level + ECM curve-boundary; SHA-256 integrity");
+            println!(
+                "checkpoint/resume: job-level + ECM curve-boundary + mid-curve scalar-mul; SHA-256 integrity + optional HMAC-SHA-256 authenticity"
+            );
+            println!(
+                "checkpoint auth keys: BABELPRIME_CHECKPOINT_KEY or BABELPRIME_CHECKPOINT_KEY_FILE (never CLI argv)"
+            );
             println!("security: BigUint arithmetic is not constant-time; research use only");
         }
     }

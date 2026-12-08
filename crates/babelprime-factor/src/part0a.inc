@@ -3,9 +3,10 @@ use babelprime_arithmetic::{
     bit_length, gcd, mod_pow, parse_integer, perfect_power, ArithmeticError, CanonicalInteger,
 };
 use babelprime_checkpoint::{
-    load_checkpoint, save_checkpoint, CheckpointConfig, CheckpointEnvelope,
+    load_checkpoint_with_auth, save_checkpoint, AuthKey, AuthKeyProvider,
+    AuthMode, CheckpointConfig, CheckpointEnvelope,
 };
-use babelprime_ecm::{ecm_stage1, EcmCheckpointState, EcmOutcome, EcmParams};
+use babelprime_ecm::{ecm_run, EcmCheckpointState, EcmOutcome, EcmParams, EcmStage};
 use babelprime_primality::{miller_rabin, PrimalityStatus};
 use num_bigint::BigUint;
 use num_traits::{One, Zero};
@@ -19,7 +20,7 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 pub const SCHEMA_VERSION: &str = "0.1.0";
-pub const ALGORITHM_VERSION: &str = "0.2.0";
+pub const ALGORITHM_VERSION: &str = "0.3.0";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,6 +87,9 @@ pub struct FactorJobConfig {
     pub enable_p1: bool,
     pub enable_ecm: bool,
     pub ecm_b1: u64,
+    /// Stage 2 bound. 0 or absent => Stage 1 only.
+    #[serde(default)]
+    pub ecm_b2: u64,
     pub ecm_max_curves: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_path: Option<PathBuf>,
@@ -93,6 +97,12 @@ pub struct FactorJobConfig {
     pub resume_path: Option<PathBuf>,
     #[serde(default)]
     pub checkpoint_interval_ops: u64,
+    /// Integrity-only (default) or require authenticated checkpoints.
+    #[serde(default)]
+    pub checkpoint_auth: AuthMode,
+    /// Key id for authenticated checkpoints (material from env/file, never argv).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub checkpoint_key_id: Option<String>,
     pub max_depth: u32,
 }
 
@@ -108,10 +118,13 @@ impl Default for FactorJobConfig {
             enable_p1: true,
             enable_ecm: true,
             ecm_b1: 2_000,
+            ecm_b2: 0,
             ecm_max_curves: 20,
             checkpoint_path: None,
             resume_path: None,
             checkpoint_interval_ops: 50_000,
+            checkpoint_auth: AuthMode::IntegrityOnly,
+            checkpoint_key_id: None,
             max_depth: 32,
         }
     }
@@ -119,8 +132,12 @@ impl Default for FactorJobConfig {
 
 impl FactorJobConfig {
     pub fn config_hash(&self) -> String {
+        let auth = match self.checkpoint_auth {
+            AuthMode::IntegrityOnly => "integrity",
+            AuthMode::Authenticated => "authenticated",
+        };
         let encoded = format!(
-            "v={}|seed={}|timeout={}|budget={}|mr={}|trial={}|rho={}|p1={}|ecm={}|b1={}|curves={}|depth={}",
+            "v={}|seed={}|timeout={}|budget={}|mr={}|trial={}|rho={}|p1={}|ecm={}|b1={}|b2={}|curves={}|depth={}|auth={}|kid={}",
             ALGORITHM_VERSION,
             self.seed,
             self.timeout_ms,
@@ -131,10 +148,42 @@ impl FactorJobConfig {
             self.enable_p1 as u8,
             self.enable_ecm as u8,
             self.ecm_b1,
+            self.ecm_b2,
             self.ecm_max_curves,
             self.max_depth,
+            auth,
+            self.checkpoint_key_id.as_deref().unwrap_or("-"),
         );
         hex::encode(Sha256::digest(encoded.as_bytes()))
+    }
+
+    pub fn resolve_auth_key(&self) -> Result<Option<AuthKey>, FactorError> {
+        if self.checkpoint_auth != AuthMode::Authenticated {
+            return Ok(None);
+        }
+        let kid = self
+            .checkpoint_key_id
+            .clone()
+            .unwrap_or_else(|| "default".into());
+        if let Ok(path) = std::env::var("BABELPRIME_CHECKPOINT_KEY_FILE") {
+            let provider = AuthKeyProvider::KeyFile {
+                key_id: kid,
+                path: PathBuf::from(path),
+            };
+            return provider
+                .resolve()
+                .map(Some)
+                .map_err(|e| FactorError::InvalidInput(e.to_string()));
+        }
+        if let Ok(secret) = std::env::var("BABELPRIME_CHECKPOINT_KEY") {
+            return AuthKey::new(kid, secret.into_bytes())
+                .map(Some)
+                .map_err(|e| FactorError::InvalidInput(e.to_string()));
+        }
+        Err(FactorError::InvalidInput(
+            "checkpoint auth required but neither BABELPRIME_CHECKPOINT_KEY nor BABELPRIME_CHECKPOINT_KEY_FILE is set"
+                .into(),
+        ))
     }
 }
 
@@ -176,4 +225,3 @@ impl State {
         }
     }
 }
-

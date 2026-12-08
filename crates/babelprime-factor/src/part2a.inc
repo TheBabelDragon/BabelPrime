@@ -15,7 +15,7 @@ pub fn save_job_checkpoint(
         algorithms_used: algorithms_used.to_vec(),
         ecm,
     };
-    let env = CheckpointEnvelope::new(
+    let mut env = CheckpointEnvelope::new(
         ALGORITHM_VERSION,
         input,
         &config.config_hash(),
@@ -25,6 +25,13 @@ pub fn save_job_checkpoint(
         state,
     )
     .map_err(|e| FactorError::InvalidInput(e.to_string()))?;
+    if config.checkpoint_auth == AuthMode::Authenticated {
+        if let Some(key) = config.resolve_auth_key()? {
+            env = env
+                .with_authentication(&key)
+                .map_err(|e| FactorError::InvalidInput(e.to_string()))?;
+        }
+    }
     save_checkpoint(path, &env).map_err(|e| FactorError::InvalidInput(e.to_string()))
 }
 
@@ -33,8 +40,10 @@ fn load_job_checkpoint(
     input: &str,
     config: &FactorJobConfig,
 ) -> Result<CheckpointEnvelope<FactorJobCheckpointState>, FactorError> {
+    let key = config.resolve_auth_key()?;
     let env: CheckpointEnvelope<FactorJobCheckpointState> =
-        load_checkpoint(path).map_err(|e| FactorError::InvalidInput(e.to_string()))?;
+        load_checkpoint_with_auth(path, config.checkpoint_auth, key.as_ref())
+            .map_err(|e| FactorError::InvalidInput(e.to_string()))?;
     env.validate_for_job(
         input,
         &config.config_hash(),
@@ -43,6 +52,7 @@ fn load_job_checkpoint(
         ALGORITHM_VERSION,
     )
     .map_err(|e| FactorError::InvalidInput(e.to_string()))?;
+    // Authenticated mode already enforced by load_checkpoint_with_auth.
     Ok(env)
 }
 

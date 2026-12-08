@@ -17,10 +17,13 @@ babelprime-core
       │
       ├── babelprime-factor
       │         ├── babelprime-primality
+      │         ├── babelprime-ecm
+      │         ├── babelprime-checkpoint
       │         └── babelprime-arithmetic
       ├── babelprime-verify
       │         ├── babelprime-factor
       │         └── babelprime-primality
+      ├── babelprime-curve
       └── (re-exports)
 ```
 
@@ -35,10 +38,19 @@ A factorization job is described by `FactorJobConfig`:
 - operation budget
 - Miller–Rabin rounds
 - trial-division bound
-- feature flags for rho / p−1
+- feature flags for rho / p−1 / ECM
+- ECM B1, optional B2, curve count
+- checkpoint path, interval, auth mode, key id
 - maximum recursion depth
 
 Computation is pure with respect to this configuration. Persistence and distributed orchestration are deliberately outside the core.
+
+## Checkpoint model
+
+- **Integrity**: SHA-256 over the envelope (always).
+- **Authenticity** (optional): HMAC-SHA-256 with domain separation; key from env or key file.
+- **Granularity**: job-level, ECM curve-boundary, ECM mid-curve scalar-mul.
+- Schema version `0.3.0` with migration for `0.2.0` integrity-only envelopes.
 
 ## Result ownership
 
@@ -46,4 +58,4 @@ The versioned `FactorizationResult` document is the sole contract between the en
 
 ## Future backends
 
-Stubs exist for ECM, quadratic sieve, GNFS, and quantum order-finding. They return “not available” and are never selected by the dispatcher.
+Stubs exist for quadratic sieve, GNFS, and quantum order-finding. They return “not available” and are never selected by the dispatcher. ECM Stage 2 is operational.

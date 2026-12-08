@@ -92,6 +92,17 @@ fn validate_ecm_checkpoint(
             ecm.b1, config.ecm_b1
         )));
     }
+    let cfg_b2 = if config.ecm_b2 == 0 {
+        None
+    } else {
+        Some(config.ecm_b2)
+    };
+    if ecm.b2 != cfg_b2 {
+        return Err(FactorError::InvalidInput(format!(
+            "ECM checkpoint B2 {:?} != config {:?}",
+            ecm.b2, cfg_b2
+        )));
+    }
     if ecm.max_curves != config.ecm_max_curves {
         return Err(FactorError::InvalidInput(format!(
             "ECM checkpoint max_curves {} != config {}",
@@ -200,8 +211,11 @@ fn decompose(
     }
 
     if config.enable_ecm {
-        if let Some(f) = run_ecm(st, config, deadline, resume_ecm)? {
-            st.record("ecm_stage1");
+        if let Some((f, stage)) = run_ecm(st, config, deadline, resume_ecm)? {
+            match stage {
+                EcmStage::Stage1 => st.record("ecm_stage1"),
+                EcmStage::Stage2 => st.record("ecm_stage2"),
+            }
             divide_out(st, &f, config, deadline)?;
             return decompose(st, config, deadline, None);
         }
