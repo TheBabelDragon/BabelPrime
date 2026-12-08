@@ -187,10 +187,38 @@ assert(
 const pages = readFileSync(join(webRoot, "../.github/workflows/pages.yml"), "utf8");
 assert(pages.includes("pull_request"), "Pages workflow runs on pull_request");
 assert(!pages.includes("|| true"), "no || true in Pages workflow");
-assert(pages.includes("github.event_name != 'pull_request'"), "deploy gated off PR");
+assert(pages.includes("github.ref == 'refs/heads/main'"), "deploy/artifact gated on refs/heads/main");
+const deploySection = pages.split(/\n  deploy:/)[1] || "";
+const deployIfLine = (deploySection.split("\n").find((l) => l.trim().startsWith("if:")) || "").trim();
+assert(deployIfLine.includes("github.ref == 'refs/heads/main'"), "deploy job if requires main");
+assert(
+  deployIfLine === "if: github.ref == 'refs/heads/main'",
+  "deploy if must be exactly main-only (got: " + deployIfLine + ")"
+);
+assert(!deployIfLine.includes("workflow_dispatch"), "deploy if must not special-case workflow_dispatch");
+assert(pages.includes("pages: write"), "pages: write present");
+assert(pages.includes("id-token: write"), "id-token: write present");
+const buildSection = pages.split(/\n  build:/)[1].split(/\n  deploy:/)[0];
+assert(buildSection.includes("contents: read"), "build has contents: read");
+assert(!buildSection.includes("pages: write"), "build must not have pages: write");
+assert(!buildSection.includes("id-token: write"), "build must not have id-token: write");
+assert(deploySection.includes("pages: write"), "deploy has pages: write");
+assert(deploySection.includes("id-token: write"), "deploy has id-token: write");
+function wouldDeploy(ref, eventName) {
+  void eventName;
+  return ref === "refs/heads/main";
+}
+assert(wouldDeploy("refs/heads/main", "push") === true, "main push deploys");
+assert(wouldDeploy("refs/heads/main", "workflow_dispatch") === true, "main dispatch deploys");
+assert(
+  wouldDeploy("refs/heads/feat/babelprime-lab-dashboard", "workflow_dispatch") === false,
+  "feature-branch workflow_dispatch must not deploy"
+);
+assert(wouldDeploy("refs/heads/feat/anything", "push") === false, "feature-branch push must not deploy");
+assert(wouldDeploy("refs/pull/5/merge", "pull_request") === false, "PR must not deploy");
 
 if (failed) {
   console.error(`\n${failed} failure(s)`);
   process.exit(1);
 }
-console.log("\nAll frontend tests passed.");
+console.log("\nAll frontend tests passed.\n");
