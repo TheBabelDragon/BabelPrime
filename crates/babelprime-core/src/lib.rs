@@ -21,9 +21,14 @@ pub use babelprime_factor::{
     FactorJobConfig, FactorPower, FactorizationResult, ReproducibilityMetadata, VerificationStatus,
     ALGORITHM_VERSION, SCHEMA_VERSION,
 };
+pub use babelprime_linear_algebra::{BitRow, Gf2Matrix, LinAlgError};
 pub use babelprime_primality::{
     is_probable_prime, miller_rabin, test_primality_str, PrimalityError, PrimalityEvidence,
     PrimalityStatus,
+};
+pub use babelprime_qs::{
+    build_factor_base, legendre, primes_upto, quadratic_sieve, tonelli_shanks, QsError, QsOutcome,
+    QsParams, QS_ALGORITHM_ID, QS_ALGORITHM_VERSION,
 };
 pub use babelprime_verify::{recheck_primality, verify_json, verify_result, VerifyError};
 
@@ -59,5 +64,6 @@ mod tests {
         assert!(future::checkpoint_resume_available());
         assert!(future::checkpoint_auth_available());
         assert!(future::mid_curve_resume_available());
+        assert!(future::qs_available());
     }
 }
