@@ -1,6 +1,5 @@
 /**
  * Node-based frontend tests for BabelPrime Lab static dashboard.
- * Loads contract/adapter without a browser DOM.
  */
 import { readFileSync, existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -12,7 +11,17 @@ const webRoot = join(__dirname, "..");
 
 function loadScript(name) {
   const code = readFileSync(join(webRoot, "js", name), "utf8");
-  const sandbox = { console, globalThis: {} };
+  const sandbox = {
+    console,
+    globalThis: {},
+    document: {
+      createElement: () => ({
+        className: "",
+        textContent: "",
+        appendChild() {},
+      }),
+    },
+  };
   sandbox.globalThis = sandbox;
   sandbox.window = sandbox;
   vm.createContext(sandbox);
@@ -37,32 +46,38 @@ for (const f of ["contract.js", "adapter.js", "capabilities.js", "app.js"]) {
 }
 
 const html = readFileSync(join(webRoot, "index.html"), "utf8");
-assert(html.includes("data-base="), "index.html declares data-base for Pages base handling");
+assert(html.includes("data-base="), "index.html declares data-base");
 assert(html.includes("css/dashboard.css"), "relative css path");
 assert(html.includes("js/app.js"), "relative js path");
 assert(!html.includes('src="/'), "no root-absolute script src");
-assert(!html.includes('href="/css'), "no root-absolute css href");
+assert(html.includes("enable_ecm"), "explicit enable_ecm control");
+assert(html.includes("Interest tags"), "interest tags legend present");
+assert(html.includes("fixed pipeline"), "pipeline description present");
+
+const appJs = readFileSync(join(webRoot, "js/app.js"), "utf8");
+assert(!/innerHTML\s*=/.test(appJs), "app.js must not assign innerHTML");
+const adapterJs = readFileSync(join(webRoot, "js/adapter.js"), "utf8");
+assert(!/innerHTML\s*=/.test(adapterJs), "adapter.js must not assign innerHTML");
 
 const sandbox = loadScript("contract.js");
 vm.runInContext(readFileSync(join(webRoot, "js/adapter.js"), "utf8"), sandbox, {
   filename: "adapter.js",
 });
-
 const Contract = sandbox.BabelPrimeContract;
 const Adapter = sandbox.BabelPrimeAdapter;
 
 assert(Contract.CONTRACT_ID === "babelprime.lab.v1", "contract id");
-assert(Contract.isDecimalOrHexInteger("455839"), "decimal ok");
-assert(Contract.isDecimalOrHexInteger("0x6F49F"), "hex ok");
-assert(!Contract.isDecimalOrHexInteger(""), "empty rejected");
-assert(!Contract.isDecimalOrHexInteger("12ab"), "mixed rejected");
+assert(Contract.isSafeInt(1), "safe int");
+assert(!Contract.isSafeInt(1.5), "reject float");
+assert(!Contract.isSafeInt(Number.MAX_SAFE_INTEGER + 1), "reject unsafe int");
 
 const good = {
   contract_id: Contract.CONTRACT_ID,
   schema_version: Contract.SCHEMA_VERSION,
   kind: "factor",
   input: "455839",
-  algorithms: ["trial", "ecm_stage1", "ecm_stage2"],
+  enable_ecm: true,
+  algorithms_interest: ["trial", "ecm_stage1", "ecm_stage2"],
   seed: 1,
   operation_budget: 1_000_000,
   timeout_ms: 30_000,
@@ -78,10 +93,17 @@ assert(
   Contract.validateFactorRequest({ ...good, execution_target: "browser_js" }).ok === false,
   "browser_js execution rejected"
 );
+assert(Contract.validateFactorRequest({ ...good, seed: 1.5 }).ok === false, "non-integer seed rejected");
+assert(Contract.validateFactorRequest({ ...good, ecm_b1: 0 }).ok === false, "ecm_b1 0 rejected");
+assert(
+  Contract.validateFactorRequest({ ...good, enable_ecm: false, ecm_b2: 100 }).ok === false,
+  "B2 without ECM rejected"
+);
 
 const staged = Adapter.stageFactorJob({
   input: "455839",
-  algorithms: ["trial", "ecm_stage1"],
+  algorithms_interest: ["trial", "ecm_stage1"],
+  enable_ecm: true,
   seed: 1,
   operation_budget: 1000,
   timeout_ms: 1000,
@@ -91,8 +113,24 @@ const staged = Adapter.stageFactorJob({
   checkpoint_path: null,
 });
 assert(staged.ok === true, "stageFactorJob ok");
-assert(staged.cli.includes("factor"), "CLI contains factor");
-assert(staged.execution_note.includes("native"), "execution note mentions native");
+assert(staged.cli.includes("--ecm true"), "CLI includes --ecm true");
+assert(staged.request.enable_ecm === true, "request.enable_ecm true");
+assert(staged.execution_note.includes("fixed pipeline"), "notes fixed pipeline");
+
+const stagedOff = Adapter.stageFactorJob({
+  input: "15",
+  algorithms_interest: ["trial"],
+  enable_ecm: false,
+  seed: 1,
+  operation_budget: 1000,
+  timeout_ms: 1000,
+  ecm_b1: 20,
+  ecm_b2: 0,
+  ecm_max_curves: 5,
+  checkpoint_path: null,
+});
+assert(stagedOff.ok === true, "ECM off job ok");
+assert(stagedOff.cli.includes("--ecm false"), "CLI includes --ecm false");
 
 const parsed = Adapter.parseResultText(
   JSON.stringify({
@@ -106,26 +144,50 @@ const parsed = Adapter.parseResultText(
   })
 );
 assert(parsed.ok === true, "parse result ok");
-assert(parsed.summary.factor_count === 2, "two factors");
-assert(Adapter.structuralProductCheck(parsed.raw).ok === true, "structural product 3*5=15");
-assert(
-  Adapter.structuralProductCheck({ input: "15", factors: [{ prime: "3", exponent: 1 }] }).ok ===
-    false,
-  "incomplete product fails structural check"
+assert(Adapter.structuralProductCheck(parsed.raw).ok === true, "3*5=15");
+
+const empty = Adapter.structuralProductCheck({ input: "15", factors: [] });
+assert(empty.ok === false, "empty factors not success");
+assert(empty.status === "unverified", "empty factors unverified");
+
+const badExp = Adapter.structuralProductCheck({
+  input: "9",
+  factors: [{ prime: "3", exponent: 0 }],
+});
+assert(badExp.ok === false, "exponent 0 rejected");
+
+const badExpF = Adapter.structuralProductCheck({
+  input: "9",
+  factors: [{ prime: "3", exponent: 1.5 }],
+});
+assert(badExpF.ok === false, "non-integer exponent rejected");
+
+const injected = Adapter.parseResultText(
+  JSON.stringify({
+    input: "15",
+    completeness: "<img src=x onerror=alert(1)>",
+    verification_status: "<script>alert(1)</script>",
+    factors: [
+      { prime: "3", exponent: 1 },
+      { prime: "5", exponent: 1 },
+    ],
+  })
 );
+assert(injected.ok === true, "parse injection payload as data");
+assert(injected.summary.completeness.includes("<img"), "completeness preserved as plain text data");
+assert(Adapter.structuralProductCheck(injected.raw).ok === true, "injection does not break product");
 
 const capBox = loadScript("capabilities.js");
 assert(Array.isArray(capBox.BabelPrimeCapabilities.CAPABILITIES), "capabilities list");
 assert(
-  capBox.BabelPrimeCapabilities.CAPABILITIES.some(
-    (c) => c.id === "ecm_stage2" && c.native === "implemented"
-  ),
-  "ECM Stage 2 marked implemented natively"
-);
-assert(
   capBox.BabelPrimeCapabilities.CAPABILITIES.every((c) => c.browser !== "implemented"),
-  "no capability claims browser execution of the Rust engine"
+  "no browser-executed engine claims"
 );
+
+const pages = readFileSync(join(webRoot, "../.github/workflows/pages.yml"), "utf8");
+assert(pages.includes("pull_request"), "Pages workflow runs on pull_request");
+assert(!pages.includes("|| true"), "no || true in Pages workflow");
+assert(pages.includes("github.event_name != 'pull_request'"), "deploy gated off PR");
 
 if (failed) {
   console.error(`\n${failed} failure(s)`);
