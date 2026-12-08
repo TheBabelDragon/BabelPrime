@@ -5,6 +5,8 @@ name: Pages
 on:
   push:
     branches: [main]
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -13,7 +15,7 @@ permissions:
   id-token: write
 
 concurrency:
-  group: pages
+  group: pages-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -29,34 +31,35 @@ jobs:
 
       - name: Validate static site layout
         run: |
+          set -euo pipefail
           test -f web/index.html
           test -f web/css/dashboard.css
           test -f web/js/contract.js
           test -f web/js/adapter.js
           test -f web/js/capabilities.js
           test -f web/js/app.js
-          # Repository-relative paths must use the Pages base when configured.
           grep -q 'data-base' web/index.html
-          grep -q 'BabelPrime' web/js/app.js || true
+          grep -q 'BabelPrime' web/js/app.js
 
       - name: Frontend unit tests
         run: node web/tests/run.mjs
 
       - name: Stage Pages artifact
+        if: github.event_name != 'pull_request'
         run: |
+          set -euo pipefail
           mkdir -p _site
-          # Publish only the web/ tree at the site root (under /BabelPrime/ on project pages).
           cp -a web/. _site/
-          # Optional root redirect for repo-root visitors of the artifact.
-          printf '%s\n' '<!DOCTYPE html><meta http-equiv="refresh" content="0;url=./index.html"><title>BabelPrime Lab</title>' > _site/redirect-note.html
           find _site -type f | sort
 
       - name: Upload Pages artifact
+        if: github.event_name != 'pull_request'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   deploy:
+    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
     needs: build
     runs-on: ubuntu-latest
     environment:
