@@ -172,18 +172,175 @@ fn curve_validate(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResult {
     }
 }
 
+fn curve_multiply(
+    curve_id: &str,
+    scalar: &str,
+    x: Option<&str>,
+    y: Option<&str>,
+) -> CurveCommandResult {
+    let params = match load_named_curve(curve_id) {
+        Ok(p) => p,
+        Err(e) => return CurveCommandResult::err(e.to_string()),
+    };
+    let k = match parse_biguint(scalar) {
+        Ok(v) => v,
+        Err(e) => return CurveCommandResult::err(e.to_string()),
+    };
+    let base = match (x, y) {
+        (None, None) => params.generator.clone(),
+        (Some(xs), Some(ys)) => {
+            let xv = match parse_biguint(xs) {
+                Ok(v) => v,
+                Err(e) => return CurveCommandResult::err(e.to_string()),
+            };
+            let yv = match parse_biguint(ys) {
+                Ok(v) => v,
+                Err(e) => return CurveCommandResult::err(e.to_string()),
+            };
+            if let Err(e) = validate_point(&params.curve, &xv, &yv, None) {
+                return CurveCommandResult::err(e.to_string());
+            }
+            JacobianPoint::from_affine(&AffinePoint::Finite { x: xv, y: yv }, &params.curve)
+        }
+        _ => return CurveCommandResult::err("provide both x and y, or neither".into()),
+    };
+    match params.curve.scalar_mul(&base, &k) {
+        Ok(res) => match res.to_affine() {
+            Ok(aff) => {
+                let mut out = serde_json::Map::new();
+                out.insert("x".into(), serde_json::Value::String(aff.x().to_str_radix(10)));
+                out.insert("y".into(), serde_json::Value::String(aff.y().to_str_radix(10)));
+                if let Ok(hex) = point_to_uncompressed_hex(&aff) {
+                    out.insert("uncompressed_hex".into(), serde_json::Value::String(hex));
+                }
+                CurveCommandResult::ok(serde_json::Value::Object(out))
+            }
+            Err(e) => CurveCommandResult::err(e.to_string()),
+        },
+        Err(e) => CurveCommandResult::err(e.to_string()),
+    }
+}
+
+fn curve_check_subgroup(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResult {
+    let params = match load_named_curve(curve_id) {
+        Ok(p) => p,
+        Err(e) => return CurveCommandResult::err(e.to_string()),
+    };
+    let x = match parse_biguint(xs) {
+        Ok(v) => v,
+        Err(e) => return CurveCommandResult::err(e.to_string()),
+    };
+    let y = match parse_biguint(ys) {
+        Ok(v) => v,
+        Err(e) => return CurveCommandResult::err(e.to_string()),
+    };
+    match validate_point_exact_order(&params.curve, &x, &y, &params.order, &params.cofactor) {
+        Ok(ok) => CurveCommandResult::ok(serde_json::json!({ "exact_order": ok })),
+        Err(e) => CurveCommandResult::err(e.to_string()),
+    }
+}
+
 fn main() {
     let cli = Cli::parse();
     match cli.command {
+        Commands::Factor {
+            input,
+            seed,
+            timeout_ms,
+            budget,
+            mr_rounds,
+            ecm,
+            ecm_b1,
+            ecm_b2,
+            ecm_curves,
+            checkpoint,
+            resume,
+            checkpoint_interval,
+            checkpoint_auth,
+            checkpoint_key_id,
+        } => {
+            let auth_mode = match checkpoint_auth {
+                CheckpointAuthCli::IntegrityOnly => AuthMode::IntegrityOnly,
+                CheckpointAuthCli::Required => AuthMode::Authenticated,
+            };
+            let config = FactorJobConfig {
+                seed,
+                timeout_ms,
+                budget,
+                mr_rounds,
+                enable_ecm: ecm,
+                ecm_b1,
+                ecm_b2: if ecm_b2 == 0 { None } else { Some(ecm_b2) },
+                ecm_max_curves: ecm_curves,
+                checkpoint_path: checkpoint.map(PathBuf::from),
+                resume_path: resume.map(PathBuf::from),
+                checkpoint_interval_ops: if checkpoint_interval == 0 {
+                    50_000
+                } else {
+                    checkpoint_interval
+                },
+                checkpoint_auth: auth_mode,
+                checkpoint_key_id,
+            };
+            match babelprime_core::run_factor_job(&input, &config) {
+                Ok(result) => print_json(&factor_to_json(&result)),
+                Err(e) => {
+                    eprintln!("{e}");
+                    process::exit(1);
+                }
+            }
+        }
+        Commands::Primality { input, rounds, seed } => {
+            match babelprime_core::run_primality(&input, rounds, seed) {
+                Ok(r) => print_json(&primality_to_json(&r)),
+                Err(e) => {
+                    eprintln!("{e}");
+                    process::exit(1);
+                }
+            }
+        }
+        Commands::Verify { file } => {
+            let text = match file {
+                Some(p) => std::fs::read_to_string(p).unwrap_or_else(|e| {
+                    eprintln!("{e}");
+                    process::exit(1);
+                }),
+                None => {
+                    let mut s = String::new();
+                    io::stdin().read_to_string(&mut s).unwrap();
+                    s
+                }
+            };
+            match verify_json(&text) {
+                Ok(v) => print_json(&v),
+                Err(e) => {
+                    eprintln!("{e}");
+                    process::exit(1);
+                }
+            }
+        }
+        Commands::Curve { action } => {
+            let result = match action {
+                CurveAction::Info { curve } => curve_info(&curve),
+                CurveAction::Validate { curve, x, y } => curve_validate(&curve, &x, &y),
+                CurveAction::Multiply { curve, scalar, x, y } => {
+                    curve_multiply(&curve, &scalar, x.as_deref(), y.as_deref())
+                }
+                CurveAction::CheckSubgroup { curve, x, y } => curve_check_subgroup(&curve, &x, &y),
+            };
+            print_json(&result);
+            if !result.ok {
+                process::exit(1);
+            }
+        }
         Commands::Info => {
             print_json(&serde_json::json!({
                 "name": "babelprime",
                 "version": VERSION,
+                "schema_version": babelprime_factor::SCHEMA_VERSION,
+                "algorithm_version": babelprime_factor::ALGORITHM_VERSION,
             }));
-        }
-        _ => {
-            eprintln!("API main partially restored - full restore pending");
-            process::exit(1);
+            println!("security: BigUint arithmetic is not constant-time; research use only");
         }
     }
 }
