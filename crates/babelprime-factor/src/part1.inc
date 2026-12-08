@@ -194,3 +194,40 @@ fn run_ecm(
     }
 }
 
+fn run_qs(
+    st: &mut State,
+    config: &FactorJobConfig,
+    deadline: Option<Instant>,
+) -> Result<Option<BigUint>, FactorError> {
+    use babelprime_qs::{quadratic_sieve, QsError, QsParams};
+    check(st, config, deadline)?;
+    let params = QsParams {
+        factor_base_bound: config.qs_factor_base_bound,
+        sieve_interval: config.qs_sieve_interval,
+        max_relations: config.qs_max_relations as usize,
+        operation_budget: config.operation_budget.saturating_sub(st.ops).max(1),
+        max_dependencies: 32,
+    };
+    match quadratic_sieve(&st.remaining, &params) {
+        Ok(out) => {
+            st.ops = st.ops.saturating_add(out.operations);
+            check(st, config, deadline)?;
+            let f = out.factor;
+            if f.is_one() || f == st.remaining {
+                return Ok(None);
+            }
+            if &st.remaining % &f != BigUint::zero() {
+                return Err(FactorError::Arithmetic(ArithmeticError::InvalidInput(
+                    "QS returned non-divisor".into(),
+                )));
+            }
+            Ok(Some(f))
+        }
+        Err(QsError::BudgetExhausted) => Err(FactorError::BudgetExhausted),
+        Err(QsError::Timeout) => Err(FactorError::Timeout),
+        Err(QsError::NoFactor) | Err(QsError::InputTooSmall) => Ok(None),
+        Err(QsError::InvalidConfig(msg)) | Err(QsError::LinAlg(msg)) => {
+            Err(FactorError::InvalidInput(msg))
+        }
+    }
+}
