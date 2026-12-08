@@ -174,49 +174,53 @@ fn curve_validate(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResult {
 
 fn curve_multiply(
     curve_id: &str,
-    scalar: &str,
-    x: Option<&str>,
-    y: Option<&str>,
+    scalar_s: &str,
+    x_opt: Option<&str>,
+    y_opt: Option<&str>,
 ) -> CurveCommandResult {
     let params = match load_named_curve(curve_id) {
         Ok(p) => p,
         Err(e) => return CurveCommandResult::err(e.to_string()),
     };
-    let k = match parse_biguint(scalar) {
+    let k = match parse_biguint(scalar_s) {
         Ok(v) => v,
         Err(e) => return CurveCommandResult::err(e.to_string()),
     };
-    let base = match (x, y) {
+    let base = match (x_opt, y_opt) {
         (None, None) => params.generator.clone(),
         (Some(xs), Some(ys)) => {
-            let xv = match parse_biguint(xs) {
+            let x = match parse_biguint(xs) {
                 Ok(v) => v,
                 Err(e) => return CurveCommandResult::err(e.to_string()),
             };
-            let yv = match parse_biguint(ys) {
+            let y = match parse_biguint(ys) {
                 Ok(v) => v,
                 Err(e) => return CurveCommandResult::err(e.to_string()),
             };
-            if let Err(e) = validate_point(&params.curve, &xv, &yv, None) {
-                return CurveCommandResult::err(e.to_string());
+            match JacobianPoint::from_affine(&params.curve, x, y) {
+                Ok(p) => p,
+                Err(e) => return CurveCommandResult::err(e.to_string()),
             }
-            JacobianPoint::from_affine(&AffinePoint::Finite { x: xv, y: yv }, &params.curve)
         }
-        _ => return CurveCommandResult::err("provide both x and y, or neither".into()),
+        _ => {
+            return CurveCommandResult::err(
+                "both --x and --y must be supplied together (or omit both for generator)"
+                    .to_string(),
+            )
+        }
     };
-    match params.curve.scalar_mul(&base, &k) {
-        Ok(res) => match res.to_affine() {
-            Ok(aff) => {
-                let mut out = serde_json::Map::new();
-                out.insert("x".into(), serde_json::Value::String(aff.x().to_str_radix(10)));
-                out.insert("y".into(), serde_json::Value::String(aff.y().to_str_radix(10)));
-                if let Ok(hex) = point_to_uncompressed_hex(&aff) {
-                    out.insert("uncompressed_hex".into(), serde_json::Value::String(hex));
-                }
-                CurveCommandResult::ok(serde_json::Value::Object(out))
+    let result = base.scalar_mul(&k);
+    match result.to_affine() {
+        Ok(aff) => {
+            let pt = PublicPoint::from_affine(curve_id, &aff);
+            let mut data = serde_json::json!({
+                "point": pt,
+            });
+            if let Ok(hex) = point_to_uncompressed_hex(&aff) {
+                data["uncompressed_sec1_hex"] = serde_json::Value::String(hex);
             }
-            Err(e) => CurveCommandResult::err(e.to_string()),
-        },
+            CurveCommandResult::ok(data)
+        }
         Err(e) => CurveCommandResult::err(e.to_string()),
     }
 }
@@ -234,8 +238,20 @@ fn curve_check_subgroup(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResul
         Ok(v) => v,
         Err(e) => return CurveCommandResult::err(e.to_string()),
     };
-    match validate_point_exact_order(&params.curve, &x, &y, &params.order, &params.cofactor) {
-        Ok(ok) => CurveCommandResult::ok(serde_json::json!({ "exact_order": ok })),
+    if params.cofactor != parse_biguint("1").expect("1") {
+        return CurveCommandResult::err(String::from(
+            "check-subgroup requires cofactor 1 for exact-order claims; use a dedicated API for h>1",
+        ));
+    }
+    match validate_point_exact_order(&params.curve, &x, &y, &params.order) {
+        Ok(()) => CurveCommandResult::ok(serde_json::json!({
+            "on_curve": true,
+            "in_subgroup": true,
+            "exact_order": true,
+            "cofactor": "0x1",
+            "order": format!("0x{}", params.order.to_str_radix(16)),
+            "assumption": "cofactor=1; nP=O and P!=O implies exact order n when n is prime",
+        })),
         Err(e) => CurveCommandResult::err(e.to_string()),
     }
 }
@@ -266,55 +282,56 @@ fn main() {
             let config = FactorJobConfig {
                 seed,
                 timeout_ms,
-                budget,
+                operation_budget: budget,
                 mr_rounds,
                 enable_ecm: ecm,
                 ecm_b1,
-                ecm_b2: if ecm_b2 == 0 { None } else { Some(ecm_b2) },
+                ecm_b2,
                 ecm_max_curves: ecm_curves,
                 checkpoint_path: checkpoint.map(PathBuf::from),
                 resume_path: resume.map(PathBuf::from),
-                checkpoint_interval_ops: if checkpoint_interval == 0 {
-                    50_000
-                } else {
-                    checkpoint_interval
-                },
+                checkpoint_interval_ops: checkpoint_interval,
                 checkpoint_auth: auth_mode,
                 checkpoint_key_id,
+                ..Default::default()
             };
-            match babelprime_core::run_factor_job(&input, &config) {
-                Ok(result) => print_json(&factor_to_json(&result)),
+            match factor_to_json(&input, Some(config)) {
+                Ok(out) => println!("{out}"),
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("error: {e}");
                     process::exit(1);
                 }
             }
         }
         Commands::Primality { input, rounds, seed } => {
-            match babelprime_core::run_primality(&input, rounds, seed) {
-                Ok(r) => print_json(&primality_to_json(&r)),
+            match primality_to_json(&input, rounds, seed) {
+                Ok(out) => println!("{out}"),
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("error: {e}");
                     process::exit(1);
                 }
             }
         }
         Commands::Verify { file } => {
-            let text = match file {
-                Some(p) => std::fs::read_to_string(p).unwrap_or_else(|e| {
-                    eprintln!("{e}");
+            let data = if let Some(path) = file {
+                std::fs::read_to_string(path).unwrap_or_else(|e| {
+                    eprintln!("error: {e}");
                     process::exit(1);
-                }),
-                None => {
-                    let mut s = String::new();
-                    io::stdin().read_to_string(&mut s).unwrap();
-                    s
-                }
+                })
+            } else {
+                let mut buf = String::new();
+                io::stdin().read_to_string(&mut buf).unwrap_or_else(|e| {
+                    eprintln!("error: {e}");
+                    process::exit(1);
+                });
+                buf
             };
-            match verify_json(&text) {
-                Ok(v) => print_json(&v),
+            match verify_json(&data) {
+                Ok(v) => {
+                    println!("{}", serde_json::to_string_pretty(&v).unwrap());
+                }
                 Err(e) => {
-                    eprintln!("{e}");
+                    eprintln!("verification failed: {e}");
                     process::exit(1);
                 }
             }
@@ -329,17 +346,29 @@ fn main() {
                 CurveAction::CheckSubgroup { curve, x, y } => curve_check_subgroup(&curve, &x, &y),
             };
             print_json(&result);
-            if !result.ok {
+            if !result.success {
                 process::exit(1);
             }
         }
         Commands::Info => {
-            print_json(&serde_json::json!({
-                "name": "babelprime",
-                "version": VERSION,
-                "schema_version": babelprime_factor::SCHEMA_VERSION,
-                "algorithm_version": babelprime_factor::ALGORITHM_VERSION,
-            }));
+            println!("BabelPrime {VERSION}");
+            println!("package_version: {VERSION}");
+            println!("result_schema_version: 0.1.0");
+            println!("algorithm_version: 0.3.0");
+            println!("checkpoint_schema_version: 0.3.0");
+            println!(
+                "algorithms: trial_division, perfect_power, miller_rabin, pollard_rho, pollard_p1, ecm_stage1, ecm_stage2"
+            );
+            println!("elliptic_curves: secp256k1 (arithmetic + validation; no ECDLP solver)");
+            println!(
+                "future (not operational): quadratic_sieve, gnfs, quantum_order_finding, ecdlp_solver"
+            );
+            println!(
+                "checkpoint/resume: job-level + ECM curve-boundary + mid-curve scalar-mul; SHA-256 integrity + optional HMAC-SHA-256 authenticity"
+            );
+            println!(
+                "checkpoint auth keys: BABELPRIME_CHECKPOINT_KEY or BABELPRIME_CHECKPOINT_KEY_FILE (never CLI argv)"
+            );
             println!("security: BigUint arithmetic is not constant-time; research use only");
         }
     }
