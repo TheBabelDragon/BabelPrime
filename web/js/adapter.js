@@ -3,16 +3,23 @@
  * Does not call WASM, does not implement factoring in JavaScript.
  */
 (function (global) {
-  const C = () => global.BabelPrimeContract;
+  const C = function () {
+    return global.BabelPrimeContract;
+  };
 
   function buildRequestFromForm(form) {
-    const algorithms = Array.isArray(form.algorithms) ? form.algorithms : [];
+    const interest = Array.isArray(form.algorithms_interest) ? form.algorithms_interest : [];
+    const enableEcm =
+      typeof form.enable_ecm === "boolean"
+        ? form.enable_ecm
+        : interest.indexOf("ecm_stage1") >= 0 || interest.indexOf("ecm_stage2") >= 0;
     return {
       contract_id: C().CONTRACT_ID,
       schema_version: C().SCHEMA_VERSION,
       kind: "factor",
       input: String(form.input || "").trim(),
-      algorithms,
+      enable_ecm: enableEcm,
+      algorithms_interest: interest,
       seed: Number(form.seed),
       operation_budget: Number(form.operation_budget),
       timeout_ms: Number(form.timeout_ms),
@@ -21,6 +28,7 @@
       ecm_max_curves: Number(form.ecm_max_curves),
       checkpoint_path: form.checkpoint_path ? String(form.checkpoint_path) : null,
       execution_target: "native_cli",
+      native_pipeline: C().NATIVE_PIPELINE.slice(),
     };
   }
 
@@ -36,7 +44,9 @@
       job_json: JSON.stringify(v.value, null, 2),
       cli: C().toCliCommand(v.value),
       execution_note:
-        "Job staged for native_cli only. The browser did not factor this integer.",
+        "Job staged for native_cli only. The browser did not factor this integer. " +
+        "Native CLI runs a fixed pipeline (trial → MR → rho → p−1 → optional ECM); " +
+        "individual algorithm checkboxes are interest tags only.",
     };
   }
 
@@ -45,10 +55,10 @@
       const obj = JSON.parse(text);
       const summary = C().summarizeResult(obj);
       return summary.ok
-        ? { ok: true, raw: obj, summary }
+        ? { ok: true, raw: obj, summary: summary }
         : { ok: false, errors: [summary.error] };
     } catch (e) {
-      return { ok: false, errors: ["invalid JSON: " + (e && e.message ? e.message : e)] };
+      return { ok: false, errors: ["invalid JSON: " + (e && e.message ? e.message : String(e))] };
     }
   }
 
@@ -59,20 +69,37 @@
       if (!input || !/^[0-9]+$/.test(input)) {
         return {
           ok: false,
+          status: "unverified",
           message:
             "Browser structural check requires decimal input field; use native verifier otherwise.",
         };
       }
       const factors = Array.isArray(result.factors) ? result.factors : [];
       if (!factors.length) {
-        return { ok: true, message: "No factors listed (incomplete/partial without factors)." };
+        return {
+          ok: false,
+          status: "unverified",
+          message:
+            "No factors listed — structural check unverified (not treated as success).",
+        };
       }
       let prod = 1n;
       for (const f of factors) {
         const p = f.prime != null ? String(f.prime) : f.value != null ? String(f.value) : null;
         const e = f.exponent != null ? Number(f.exponent) : 1;
-        if (!p || !/^[0-9]+$/.test(p) || !Number.isFinite(e) || e < 1) {
-          return { ok: false, message: "Factor entry missing decimal prime/exponent." };
+        if (!p || !/^[0-9]+$/.test(p)) {
+          return {
+            ok: false,
+            status: "failed",
+            message: "Factor entry missing decimal prime.",
+          };
+        }
+        if (!Number.isSafeInteger(e) || e < 1) {
+          return {
+            ok: false,
+            status: "failed",
+            message: "Factor exponent must be a safe integer >= 1.",
+          };
         }
         let pe = 1n;
         const pb = BigInt(p);
@@ -83,27 +110,36 @@
       if (cofactor != null && String(cofactor) !== "" && String(cofactor) !== "1") {
         const c = String(cofactor);
         if (!/^[0-9]+$/.test(c)) {
-          return { ok: false, message: "Cofactor is not a decimal integer string." };
+          return {
+            ok: false,
+            status: "failed",
+            message: "Cofactor is not a decimal integer string.",
+          };
         }
         prod *= BigInt(c);
       }
       const matches = prod === BigInt(input);
       return {
         ok: matches,
+        status: matches ? "structural_match" : "failed",
         message: matches
           ? "Structural product matches input (browser BigInt check only — not babelprime-verify)."
           : "Structural product does not match input.",
         product: prod.toString(),
       };
     } catch (e) {
-      return { ok: false, message: "Structural check failed: " + (e && e.message ? e.message : e) };
+      return {
+        ok: false,
+        status: "failed",
+        message: "Structural check failed: " + (e && e.message ? e.message : String(e)),
+      };
     }
   }
 
   global.BabelPrimeAdapter = {
-    buildRequestFromForm,
-    stageFactorJob,
-    parseResultText,
-    structuralProductCheck,
+    buildRequestFromForm: buildRequestFromForm,
+    stageFactorJob: stageFactorJob,
+    parseResultText: parseResultText,
+    structuralProductCheck: structuralProductCheck,
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);
