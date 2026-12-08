@@ -1,0 +1,68 @@
+# Deploy BabelPrime Lab static dashboard to GitHub Pages.
+# Independent of the Rust CI workflow.
+name: Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Validate static site layout
+        run: |
+          test -f web/index.html
+          test -f web/css/dashboard.css
+          test -f web/js/contract.js
+          test -f web/js/adapter.js
+          test -f web/js/capabilities.js
+          test -f web/js/app.js
+          # Repository-relative paths must use the Pages base when configured.
+          grep -q 'data-base' web/index.html
+          grep -q 'BabelPrime' web/js/app.js || true
+
+      - name: Frontend unit tests
+        run: node web/tests/run.mjs
+
+      - name: Stage Pages artifact
+        run: |
+          mkdir -p _site
+          # Publish only the web/ tree at the site root (under /BabelPrime/ on project pages).
+          cp -a web/. _site/
+          # Optional root redirect for repo-root visitors of the artifact.
+          printf '%s\n' '<!DOCTYPE html><meta http-equiv="refresh" content="0;url=./index.html"><title>BabelPrime Lab</title>' > _site/redirect-note.html
+          find _site -type f | sort
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
