@@ -14,8 +14,7 @@ fn stage2_mid_prime_interrupt_and_resume() {
         max_b1: DEFAULT_MAX_B1,
         max_b2: DEFAULT_MAX_B2,
     };
-    let full =
-        ecm_run(&n, &params, 80_000_000, None, None, None, 0, "455839", "midp").unwrap();
+    let full = ecm_run(&n, &params, 80_000_000, None, None, None, 0, "455839", "midp").unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("midp.ckpt");
@@ -46,8 +45,7 @@ fn stage2_mid_prime_interrupt_and_resume() {
             EcmOutcome::Interrupted { operations, .. } => {
                 ops_base = operations;
                 assert!(path.exists());
-                let env: CheckpointEnvelope<EcmCheckpointState> =
-                    load_checkpoint(&path).unwrap();
+                let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
                 ops_base = env.operations_consumed.max(ops_base);
                 if env.state.stage2.is_some() {
                     reached_stage2 = true;
@@ -91,8 +89,7 @@ fn stage2_mid_prime_interrupt_and_resume() {
             EcmOutcome::Interrupted { operations, .. } => {
                 ops_base = operations;
                 assert!(path.exists(), "checkpoint after mid-prime interrupt");
-                let env: CheckpointEnvelope<EcmCheckpointState> =
-                    load_checkpoint(&path).unwrap();
+                let env: CheckpointEnvelope<EcmCheckpointState> = load_checkpoint(&path).unwrap();
                 let s2 = env
                     .state
                     .stage2
@@ -128,23 +125,10 @@ fn stage2_mid_prime_interrupt_and_resume() {
             EcmOutcome::InvalidConfig(m) => panic!("invalid: {m}"),
         }
     }
-    assert!(
-        ladder_seen,
-        "must observe complete mid-prime ladder fields in Stage 2 checkpoint"
-    );
+    assert!(ladder_seen, "must observe complete mid-prime ladder fields in Stage 2 checkpoint");
 
-    let final_out = ecm_run(
-        &n,
-        &params,
-        80_000_000,
-        None,
-        None,
-        resume,
-        ops_base,
-        "455839",
-        "midp",
-    )
-    .unwrap();
+    let final_out =
+        ecm_run(&n, &params, 80_000_000, None, None, resume, ops_base, "455839", "midp").unwrap();
     match (full.factor(), final_out.factor()) {
         (Some(a), Some(b)) => {
             assert_eq!(a, b, "resumed factor must equal uninterrupted factor");
@@ -214,18 +198,8 @@ fn stage2_repeated_small_budget_interrupts() {
         }
     }
     if let Some(st) = resume {
-        let _ = ecm_run(
-            &n,
-            &params,
-            50_000_000,
-            None,
-            None,
-            Some(st),
-            ops_base,
-            "455839",
-            "rep",
-        )
-        .unwrap();
+        let _ = ecm_run(&n, &params, 50_000_000, None, None, Some(st), ops_base, "455839", "rep")
+            .unwrap();
     }
 }
 
