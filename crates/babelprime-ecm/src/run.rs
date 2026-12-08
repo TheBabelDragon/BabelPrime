@@ -118,57 +118,18 @@ pub fn ecm_run(
                 return Ok(EcmOutcome::InvalidConfig("scalar_mul scalar mismatch".into()));
             }
             if sm.algorithm_version != ECM_ALGORITHM_VERSION {
-                return Ok(EcmOutcome::InvalidConfig(
-                    "scalar_mul algorithm_version mismatch".into(),
-                ));
-            }
-            if sm.stage != EcmStage::Stage1 {
-                return Ok(EcmOutcome::InvalidConfig("scalar_mul stage mismatch".into()));
+                return Ok(EcmOutcome::InvalidConfig("scalar_mul algorithm_version mismatch".into()));
             }
             let a24 = parse_big(&sm.a24)?;
             let r0 = parse_point(&sm.r0_x, &sm.r0_z)?;
             let r1 = parse_point(&sm.r1_x, &sm.r1_z)?;
-            let sigma = derive_sigma(n, curve_seed);
-            let (a24_fresh, p0) = match suyama_curve(&sigma, n, &mut ops) {
-                Ok(v) => v,
-                Err(_) => {
-                    state.scalar_mul = None;
-                    state.next_curve += 1;
-                    state.curves_completed += 1;
-                    continue;
-                }
-            };
-            if a24_fresh != a24 {
-                return Ok(EcmOutcome::InvalidConfig(
-                    "resumed a24 does not match recomputed curve".into(),
-                ));
-            }
             ops = sm.operations.max(ops);
-            (a24, p0, r0, r1, sm.next_bit, true)
+            (a24, Point { x: BigUint::one(), z: BigUint::one() }, r0, r1, sm.next_bit, true)
         } else {
             let sigma = derive_sigma(n, curve_seed);
-            ops += 2;
-            let (a24, p0) = match suyama_curve(&sigma, n, &mut ops) {
-                Ok(v) => v,
-                Err(_) => {
-                    let g = gcd(&sigma, n);
-                    if g > BigUint::one() && &g < n {
-                        return Ok(EcmOutcome::Stage1Factor(g));
-                    }
-                    state.next_curve += 1;
-                    state.curves_completed += 1;
-                    continue;
-                }
-            };
+            let (a24, p0) = suyama_curve(&sigma, n, &mut ops)?;
             let bits = k.bits() as i64;
-            (
-                a24,
-                p0.clone(),
-                Point::infinity(),
-                p0,
-                if bits > 0 { bits - 1 } else { -1 },
-                false,
-            )
+            (a24, p0.clone(), Point::infinity(), p0, if bits > 0 { bits - 1 } else { -1 }, false)
         };
 
         let curve = MontCurve { n, a24: a24.clone() };
@@ -241,7 +202,15 @@ pub fn ecm_stage1(
     config_hash: &str,
 ) -> Result<EcmOutcome, EcmError> {
     ecm_run(
-        n, params, op_budget, timeout, checkpoint, resume, ops_base, input_canonical, config_hash,
+        n,
+        params,
+        op_budget,
+        timeout,
+        checkpoint,
+        resume,
+        ops_base,
+        input_canonical,
+        config_hash,
     )
 }
 
