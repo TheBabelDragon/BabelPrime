@@ -12,7 +12,47 @@ Classical integer factorization research toolkit in Rust.
 - Authenticated checkpoints (HMAC-SHA-256) with integrity-only legacy mode
 - CLI resource controls: operation budget, timeout, checkpoints
 
-## Build
+## BabelPrime Lab (static dashboard)
+
+GitHub Pages dashboard (static assets only):
+
+**https://thebabeldragon.github.io/BabelPrime/**
+
+| Item | Detail |
+|------|--------|
+| Source tree | [`web/`](web/) |
+| Deploy workflow | [`.github/workflows/pages.yml`](.github/workflows/pages.yml) |
+| Trigger | Push to `main`, or manual `workflow_dispatch` |
+| Contract | Versioned JSON `babelprime.lab.v1` (see `web/js/contract.js`) |
+
+### Supported **browser** operations
+
+- Build and validate a native factor job (request JSON)
+- Copy a suggested `cargo run -p babelprime-api …` command
+- Paste and **display** structured results
+- Lightweight **structural** product check on decimal factor lists (labeled as browser-only; not `babelprime-verify`)
+
+### **Native-only** operations
+
+- All factorization and primality algorithms (trial, rho, p−1, ECM Stage 1/2, Miller–Rabin)
+- Checkpoint save/load (integrity-only and HMAC-authenticated)
+- Authoritative verification via `babelprime-verify`
+
+The dashboard does **not** load the CLI into WASM and does **not** substitute JavaScript arithmetic for the Rust engine.
+
+### Security & checkpoints
+
+- Do not paste HMAC key material into the dashboard.
+- Authenticated checkpoints require a protected key (`BABELPRIME_CHECKPOINT_KEY` / key file) on the native host.
+- Native big-integer code is not constant-time; research use only.
+
+### Local dashboard checks
+
+```bash
+node web/tests/run.mjs
+```
+
+## Build (native)
 
 ```bash
 cargo build --workspace --release

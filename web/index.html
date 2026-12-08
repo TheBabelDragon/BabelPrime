@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>BabelPrime Lab — Dashboard</title>
+  <base href="./" data-base="auto" />
+  <link rel="stylesheet" href="css/dashboard.css" />
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">∑</span>
+      <div>
+        <h1>BabelPrime Lab</h1>
+        <p class="tagline">Verifiable classical factorization · static dashboard</p>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Dashboard sections">
+      <button type="button" class="tab active" data-panel="overview" role="tab" aria-selected="true">Overview</button>
+      <button type="button" class="tab" data-panel="factor" role="tab" aria-selected="false">Factor</button>
+      <button type="button" class="tab" data-panel="verify" role="tab" aria-selected="false">Verify</button>
+      <button type="button" class="tab" data-panel="docs" role="tab" aria-selected="false">Docs</button>
+    </nav>
+  </header>
+
+  <main id="main">
+    <section id="panel-overview" class="panel active" role="tabpanel">
+      <div class="banner warn" role="status">
+        <strong>Execution boundary.</strong>
+        This page is a <em>static</em> GitHub Pages UI. It does <strong>not</strong> run the Rust engine in the browser.
+        Algorithm execution is <strong>native-only</strong> via the <code>babelprime</code> CLI.
+        The browser validates requests, stages a versioned JSON job, and displays structured results you paste back.
+      </div>
+
+      <div class="grid two">
+        <article class="card">
+          <h2>Engine status</h2>
+          <p class="muted">Capability matrix from the published v0.4 native engine (not executed here).</p>
+          <div id="capability-table"></div>
+        </article>
+        <article class="card">
+          <h2>Contract</h2>
+          <ul class="plain">
+            <li>Request/response schema: <code>babelprime.lab.v1</code></li>
+            <li>UI · adapter · core are separate layers</li>
+            <li>No backend server in this deployment</li>
+            <li>Future WASM / desktop / remote workers can share the same JSON contract</li>
+          </ul>
+          <p class="muted">Dashboard package: static assets under <code>web/</code>.</p>
+        </article>
+      </div>
+    </section>
+
+    <section id="panel-factor" class="panel" role="tabpanel" hidden>
+      <div class="grid form-grid">
+        <article class="card">
+          <h2>Factorization job</h2>
+          <form id="factor-form" novalidate>
+            <label>
+              Integer (decimal or 0x hex)
+              <input id="input-n" name="n" type="text" inputmode="text" autocomplete="off"
+                     placeholder="e.g. 455839 or 0x6F49F" required />
+            </label>
+            <fieldset>
+              <legend>Native CLI controls</legend>
+              <label class="check"><input type="checkbox" id="enable_ecm" checked /> Enable ECM (<code>--ecm</code>)</label>
+              <p class="muted" style="margin:0.35rem 0 0.5rem">The native factor command always runs a fixed pipeline: trial → perfect power → Miller–Rabin → Pollard rho → Pollard p−1, then ECM only when enabled. Checkboxes below are interest tags for documentation only.</p>
+            </fieldset>
+            <fieldset>
+              <legend>Interest tags (not individual CLI toggles)</legend>
+              <label class="check"><input type="checkbox" name="alg" value="trial" checked /> Trial division</label>
+              <label class="check"><input type="checkbox" name="alg" value="miller_rabin" checked /> Miller–Rabin</label>
+              <label class="check"><input type="checkbox" name="alg" value="rho" checked /> Pollard rho</label>
+              <label class="check"><input type="checkbox" name="alg" value="p1" checked /> Pollard p−1</label>
+              <label class="check"><input type="checkbox" name="alg" value="ecm_stage1" checked /> ECM Stage 1</label>
+              <label class="check"><input type="checkbox" name="alg" value="ecm_stage2" /> ECM Stage 2 (requires B2 > B1)</label>
+            </fieldset>
+            <div class="row">
+              <label>Seed
+                <input id="seed" name="seed" type="number" value="740145" min="0" />
+              </label>
+              <label>Op budget
+                <input id="budget" name="budget" type="number" value="10000000" min="1" />
+              </label>
+              <label>Timeout (ms)
+                <input id="timeout_ms" name="timeout_ms" type="number" value="30000" min="0" />
+              </label>
+            </div>
+            <div class="row">
+              <label>ECM B1
+                <input id="ecm_b1" name="ecm_b1" type="number" value="2000" min="1" />
+              </label>
+              <label>ECM B2 (0 = Stage 1 only)
+                <input id="ecm_b2" name="ecm_b2" type="number" value="0" min="0" />
+              </label>
+              <label>ECM max curves
+                <input id="ecm_curves" name="ecm_curves" type="number" value="20" min="1" />
+              </label>
+            </div>
+            <div class="row">
+              <label class="check"><input type="checkbox" id="checkpoint_enable" /> Request checkpoint path in job</label>
+              <label>Checkpoint path
+                <input id="checkpoint_path" name="checkpoint_path" type="text" placeholder="./job.ckpt" disabled />
+              </label>
+            </div>
+            <div class="actions">
+              <button type="submit" class="primary">Validate & build job JSON</button>
+              <button type="button" id="btn-copy-job" class="secondary" disabled>Copy job JSON</button>
+              <button type="button" id="btn-copy-cli" class="secondary" disabled>Copy CLI command</button>
+            </div>
+          </form>
+          <p class="muted" id="validation-msg" role="status"></p>
+        </article>
+
+        <article class="card">
+          <h2>Run progress (manual)</h2>
+          <ol class="steps">
+            <li>Validate the form (browser adapter — no arithmetic engine).</li>
+            <li>Copy the CLI command or job JSON.</li>
+            <li>Run on a machine with the native <code>babelprime</code> binary.</li>
+            <li>Paste the JSON result below to render structured output.</li>
+          </ol>
+          <label>
+            Native engine result JSON
+            <textarea id="result-paste" rows="12" placeholder="Paste factor_to_json / CLI stdout here"></textarea>
+          </label>
+          <div class="actions">
+            <button type="button" id="btn-render-result" class="primary">Render result</button>
+          </div>
+          <pre id="job-json" class="code-block" aria-label="Job JSON"></pre>
+        </article>
+      </div>
+
+      <article class="card" id="result-card">
+        <h2>Structured result</h2>
+        <div id="result-view" class="result-view muted">No result loaded.</div>
+      </article>
+    </section>
+
+    <section id="panel-verify" class="panel" role="tabpanel" hidden>
+      <article class="card">
+        <h2>Factor verification display</h2>
+        <p class="muted">
+          Structural checks only in the browser (product of listed factors, optional cofactor).
+          This is <strong>not</strong> a primality certificate and does not invoke <code>babelprime-verify</code>.
+        </p>
+        <label>
+          Result JSON
+          <textarea id="verify-paste" rows="10" placeholder="Paste factorization JSON"></textarea>
+        </label>
+        <div class="actions">
+          <button type="button" id="btn-verify" class="primary">Check structure</button>
+        </div>
+        <div id="verify-view" class="result-view muted">No verification yet.</div>
+      </article>
+    </section>
+
+    <section id="panel-docs" class="panel" role="tabpanel" hidden>
+      <article class="card">
+        <h2>Algorithms & limitations</h2>
+        <div id="docs-algorithms"></div>
+      </article>
+      <article class="card">
+        <h2>Checkpoints & security</h2>
+        <ul>
+          <li>Native checkpoints support integrity-only (SHA-256) and authenticated (HMAC-SHA-256) modes.</li>
+          <li>Key material must come from environment or key file — never CLI argv or this page.</li>
+          <li>This static site never stores secrets and never claims to perform authenticated restore in-browser.</li>
+          <li>Big-integer arithmetic in the native engine is <strong>not</strong> constant-time; research use only.</li>
+        </ul>
+      </article>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <span>BabelPrime Lab · static Pages build</span>
+    <span id="base-path-label"></span>
+    <a href="https://github.com/TheBabelDragon/BabelPrime">Repository</a>
+  </footer>
+
+  <script src="js/contract.js"></script>
+  <script src="js/capabilities.js"></script>
+  <script src="js/adapter.js"></script>
+  <script src="js/app.js"></script>
+</body>
+</html>
