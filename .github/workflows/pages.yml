@@ -1,5 +1,8 @@
 # Deploy BabelPrime Lab static dashboard to GitHub Pages.
 # Independent of the Rust CI workflow.
+#
+# Deploy is restricted to refs/heads/main only (push or workflow_dispatch on main).
+# Feature-branch workflow_dispatch must never deploy.
 name: Pages
 
 on:
@@ -9,10 +12,9 @@ on:
     branches: [main]
   workflow_dispatch:
 
+# Workflow default: least privilege for validation jobs.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 concurrency:
   group: pages-${{ github.event_name }}-${{ github.ref }}
@@ -21,6 +23,8 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
       - uses: actions/checkout@v4
 
@@ -44,8 +48,29 @@ jobs:
       - name: Frontend unit tests
         run: node web/tests/run.mjs
 
+      - name: Validate deploy gate (main-only)
+        run: |
+          set -euo pipefail
+          WF=".github/workflows/pages.yml"
+          test -f "$WF"
+          # Deploy job condition must require refs/heads/main exclusively.
+          DEPLOY_IF=$(awk '/^  deploy:/{p=1} p && /if:/{print; exit}' "$WF")
+          echo "deploy if: $DEPLOY_IF"
+          echo "$DEPLOY_IF" | grep -q "refs/heads/main"
+          # Must not allow workflow_dispatch without requiring main ref.
+          if echo "$DEPLOY_IF" | grep -q 'workflow_dispatch' && ! echo "$DEPLOY_IF" | grep -q 'refs/heads/main'; then
+            echo "FAIL: deploy allows workflow_dispatch without main"
+            exit 1
+          fi
+          # Artifact steps must also be main-only.
+          grep -A2 'Stage Pages artifact' "$WF" | grep -q "refs/heads/main"
+          grep -A2 'Upload Pages artifact' "$WF" | grep -q "refs/heads/main"
+          echo "Deploy gate validation OK (main-only)"
+
+      # Artifact only on main (push or workflow_dispatch on main).
+      # pull_request and feature-branch dispatch never upload.
       - name: Stage Pages artifact
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         run: |
           set -euo pipefail
           mkdir -p _site
@@ -53,15 +78,20 @@ jobs:
           find _site -type f | sort
 
       - name: Upload Pages artifact
-        if: github.event_name != 'pull_request'
+        if: github.ref == 'refs/heads/main'
         uses: actions/upload-pages-artifact@v3
         with:
           path: _site
 
   deploy:
-    if: github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || github.event_name == 'workflow_dispatch')
+    # Never deploy from pull_request or any non-main ref
+    # (including workflow_dispatch on a feature branch).
+    if: github.ref == 'refs/heads/main'
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
