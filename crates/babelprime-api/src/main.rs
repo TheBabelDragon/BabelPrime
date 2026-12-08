@@ -1,40 +1,29 @@
 //! BabelPrime CLI.
 
 use babelprime_core::{
-    factor_to_json, load_named_curve, parse_biguint, point_to_uncompressed_hex, primality_to_json,
-    validate_point, validate_point_exact_order, verify_json, AffinePoint, AuthMode,
-    CurveCommandResult, CurveDescriptor, FactorJobConfig, JacobianPoint, PublicPoint, VERSION,
+    factor_to_json, load_named_curve, parse_biguint, point_to_json, verify_factorization_json,
+    AffinePoint, CurveCommandResult, FactorJobConfig, FactorJobRunner, NamedCurveRegistry,
+    PublicPoint,
 };
+use babelprime_checkpoint::AuthMode;
 use clap::{Parser, Subcommand, ValueEnum};
-use std::io::{self, Read};
+use num_bigint::BigUint;
+use num_traits::Zero;
 use std::path::PathBuf;
-use std::process;
+use std::time::Duration;
 
-#[derive(Parser)]
-#[command(
-    name = "babelprime",
-    version = VERSION,
-    about = "Arbitrary-precision factorization, primality, and elliptic-curve research engine"
-)]
+#[derive(Debug, Parser)]
+#[command(name = "babelprime", version, about = "Verifiable integer factorization toolkit")]
 struct Cli {
     #[command(subcommand)]
     command: Commands,
 }
 
-#[derive(Clone, ValueEnum)]
-enum CheckpointAuthCli {
-    /// SHA-256 integrity only (default, legacy-compatible).
-    #[value(name = "integrity-only")]
-    IntegrityOnly,
-    /// Require HMAC-SHA-256; key from BABELPRIME_CHECKPOINT_KEY or _KEY_FILE.
-    #[value(name = "required")]
-    Required,
-}
-
-#[derive(Subcommand)]
+#[derive(Debug, Subcommand)]
 enum Commands {
-    /// Factor an integer (decimal or 0x hex). Output is JSON.
+    /// Factor an integer
     Factor {
+        /// Decimal or 0x-hex integer
         input: String,
         #[arg(long, default_value_t = 0xB4B31)]
         seed: u64,
@@ -44,131 +33,115 @@ enum Commands {
         budget: u64,
         #[arg(long, default_value_t = 16)]
         mr_rounds: u32,
+        #[arg(long, default_value_t = 100_000)]
+        trial_bound: u64,
         #[arg(long, default_value_t = true)]
-        ecm: bool,
-        #[arg(long, default_value_t = 2000)]
+        enable_rho: bool,
+        #[arg(long, default_value_t = true)]
+        enable_p1: bool,
+        #[arg(long, default_value_t = true)]
+        enable_ecm: bool,
+        #[arg(long, default_value_t = 2_000)]
         ecm_b1: u64,
-        /// Stage 2 bound (0 = Stage 1 only). Must be > B1 when non-zero.
+        /// ECM Stage 2 bound (0 = Stage 1 only)
         #[arg(long, default_value_t = 0)]
         ecm_b2: u64,
         #[arg(long, default_value_t = 20)]
-        ecm_curves: u32,
-        /// Write job checkpoint to this path on interruption.
+        ecm_max_curves: u32,
         #[arg(long)]
-        checkpoint: Option<String>,
-        /// Resume from this checkpoint path.
+        checkpoint: Option<PathBuf>,
         #[arg(long)]
-        resume: Option<String>,
-        /// Checkpoint write interval in operations (0 = default 50000).
-        #[arg(long, default_value_t = 0)]
+        resume: Option<PathBuf>,
+        #[arg(long, default_value_t = 50_000)]
         checkpoint_interval: u64,
-        /// Checkpoint authenticity policy.
-        #[arg(long, value_enum, default_value_t = CheckpointAuthCli::IntegrityOnly)]
-        checkpoint_auth: CheckpointAuthCli,
-        /// Key identifier for authenticated checkpoints (secret from env/file).
+        #[arg(long, value_enum, default_value_t = CliAuthMode::IntegrityOnly)]
+        checkpoint_auth: CliAuthMode,
         #[arg(long)]
         checkpoint_key_id: Option<String>,
+        #[arg(long, default_value_t = 32)]
+        max_depth: u32,
     },
-    /// Test primality (Miller–Rabin). Output is JSON.
-    Primality {
-        input: String,
-        #[arg(long, default_value_t = 16)]
-        rounds: u32,
-        #[arg(long, default_value_t = 0xB4B31)]
-        seed: u64,
-    },
-    /// Verify a factorization JSON result (stdin or file).
+    /// Verify a factorization JSON result
     Verify {
-        #[arg(long)]
-        file: Option<String>,
+        /// Path to JSON result, or '-' for stdin
+        path: String,
     },
-    /// Elliptic-curve research commands (secp256k1 and generic short Weierstrass).
+    /// Named-curve operations
     Curve {
         #[command(subcommand)]
         action: CurveAction,
     },
-    /// Print version and capability summary.
+    /// Print build/schema info
     Info,
 }
 
-#[derive(Subcommand)]
+#[derive(Debug, Clone, ValueEnum)]
+enum CliAuthMode {
+    IntegrityOnly,
+    Authenticated,
+}
+
+impl From<CliAuthMode> for AuthMode {
+    fn from(v: CliAuthMode) -> Self {
+        match v {
+            CliAuthMode::IntegrityOnly => AuthMode::IntegrityOnly,
+            CliAuthMode::Authenticated => AuthMode::Authenticated,
+        }
+    }
+}
+
+#[derive(Debug, Subcommand)]
 enum CurveAction {
-    Info {
-        #[arg(long, default_value = "secp256k1")]
-        curve: String,
-    },
-    Validate {
-        #[arg(long, default_value = "secp256k1")]
-        curve: String,
-        x: String,
-        y: String,
-    },
+    Info { curve: String },
+    Validate { curve: String, x: String, y: String },
     Multiply {
-        #[arg(long, default_value = "secp256k1")]
         curve: String,
         scalar: String,
-        #[arg(long)]
         x: Option<String>,
-        #[arg(long)]
         y: Option<String>,
     },
-    CheckSubgroup {
-        #[arg(long, default_value = "secp256k1")]
-        curve: String,
-        x: String,
-        y: String,
-    },
+    CheckSubgroup { curve: String, x: String, y: String },
 }
 
 fn print_json(v: &impl serde::Serialize) {
-    println!("{}", serde_json::to_string_pretty(v).unwrap());
+    println!("{}", serde_json::to_string_pretty(v).expect("serialize"));
 }
 
 fn curve_info(curve_id: &str) -> CurveCommandResult {
     match load_named_curve(curve_id) {
-        Ok(params) => {
-            let gen_aff = params.generator.to_affine().ok();
-            let desc = CurveDescriptor::from_curve(
-                curve_id,
-                &params.curve,
-                Some(&params.order),
-                Some(&params.cofactor),
-                gen_aff.as_ref(),
-            );
-            match serde_json::to_value(&desc) {
-                Ok(v) => CurveCommandResult::ok(v),
-                Err(e) => CurveCommandResult::err(e.to_string()),
-            }
-        }
+        Ok(c) => CurveCommandResult::ok(serde_json::json!({
+            "id": c.id,
+            "name": c.name,
+            "field_bits": c.field_bits,
+            "order_bits": c.order_bits,
+            "cofactor": c.cofactor.to_string(),
+        })),
         Err(e) => CurveCommandResult::err(e.to_string()),
     }
 }
 
 fn curve_validate(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResult {
-    let params = match load_named_curve(curve_id) {
-        Ok(p) => p,
-        Err(e) => return CurveCommandResult::err(e.to_string()),
-    };
     let x = match parse_biguint(xs) {
         Ok(v) => v,
-        Err(e) => return CurveCommandResult::err(e.to_string()),
+        Err(e) => return CurveCommandResult::err(e),
     };
     let y = match parse_biguint(ys) {
         Ok(v) => v,
+        Err(e) => return CurveCommandResult::err(e),
+    };
+    let curve = match load_named_curve(curve_id) {
+        Ok(c) => c,
         Err(e) => return CurveCommandResult::err(e.to_string()),
     };
-    match validate_point(&params.curve, &x, &y, None) {
+    match curve.validate_affine(&x, &y) {
         Ok(()) => {
             let pt = PublicPoint::from_affine(
                 curve_id,
-                &AffinePoint::Finite {
-                    x: x.clone(),
-                    y: y.clone(),
-                },
+                &AffinePoint::Finite { x: x.clone(), y: y.clone() },
             );
             CurveCommandResult::ok(serde_json::json!({
                 "on_curve": true,
-                "point": pt,
+                "point": point_to_json(&pt),
             }))
         }
         Err(e) => CurveCommandResult::err(e.to_string()),
@@ -178,83 +151,61 @@ fn curve_validate(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResult {
 fn curve_multiply(
     curve_id: &str,
     scalar_s: &str,
-    x_opt: Option<&str>,
-    y_opt: Option<&str>,
+    xs: Option<&str>,
+    ys: Option<&str>,
 ) -> CurveCommandResult {
-    let params = match load_named_curve(curve_id) {
-        Ok(p) => p,
+    let curve = match load_named_curve(curve_id) {
+        Ok(c) => c,
         Err(e) => return CurveCommandResult::err(e.to_string()),
     };
     let k = match parse_biguint(scalar_s) {
         Ok(v) => v,
-        Err(e) => return CurveCommandResult::err(e.to_string()),
+        Err(e) => return CurveCommandResult::err(e),
     };
-    let base = match (x_opt, y_opt) {
-        (None, None) => params.generator.clone(),
+    let base = match (xs, ys) {
         (Some(xs), Some(ys)) => {
             let x = match parse_biguint(xs) {
                 Ok(v) => v,
-                Err(e) => return CurveCommandResult::err(e.to_string()),
+                Err(e) => return CurveCommandResult::err(e),
             };
             let y = match parse_biguint(ys) {
                 Ok(v) => v,
-                Err(e) => return CurveCommandResult::err(e.to_string()),
+                Err(e) => return CurveCommandResult::err(e),
             };
-            match JacobianPoint::from_affine(&params.curve, x, y) {
-                Ok(p) => p,
-                Err(e) => return CurveCommandResult::err(e.to_string()),
+            if let Err(e) = curve.validate_affine(&x, &y) {
+                return CurveCommandResult::err(e.to_string());
             }
+            AffinePoint::Finite { x, y }
         }
-        _ => {
-            return CurveCommandResult::err(
-                "both --x and --y must be supplied together (or omit both for generator)"
-                    .to_string(),
-            )
-        }
+        (None, None) => curve.generator.clone(),
+        _ => return CurveCommandResult::err("provide both x and y, or neither for generator".into()),
     };
-    let result = base.scalar_mul(&k);
-    match result.to_affine() {
-        Ok(aff) => {
-            let pt = PublicPoint::from_affine(curve_id, &aff);
-            let mut data = serde_json::json!({
-                "point": pt,
-            });
-            if let Ok(hex) = point_to_uncompressed_hex(&aff) {
-                data["uncompressed_sec1_hex"] = serde_json::Value::String(hex);
-            }
-            CurveCommandResult::ok(data)
-        }
+    match curve.scalar_mul(&base, &k) {
+        Ok(res) => CurveCommandResult::ok(point_to_json(&PublicPoint::from_affine(curve_id, &res))),
         Err(e) => CurveCommandResult::err(e.to_string()),
     }
 }
 
 fn curve_check_subgroup(curve_id: &str, xs: &str, ys: &str) -> CurveCommandResult {
-    let params = match load_named_curve(curve_id) {
-        Ok(p) => p,
+    let curve = match load_named_curve(curve_id) {
+        Ok(c) => c,
         Err(e) => return CurveCommandResult::err(e.to_string()),
     };
     let x = match parse_biguint(xs) {
         Ok(v) => v,
-        Err(e) => return CurveCommandResult::err(e.to_string()),
+        Err(e) => return CurveCommandResult::err(e),
     };
     let y = match parse_biguint(ys) {
         Ok(v) => v,
-        Err(e) => return CurveCommandResult::err(e.to_string()),
+        Err(e) => return CurveCommandResult::err(e),
     };
-    if params.cofactor != parse_biguint("1").expect("1") {
-        return CurveCommandResult::err(String::from(
-            "check-subgroup requires cofactor 1 for exact-order claims; use a dedicated API for h>1",
-        ));
+    if let Err(e) = curve.validate_affine(&x, &y) {
+        return CurveCommandResult::err(e.to_string());
     }
-    match validate_point_exact_order(&params.curve, &x, &y, &params.order) {
-        Ok(()) => CurveCommandResult::ok(serde_json::json!({
-            "on_curve": true,
-            "in_subgroup": true,
-            "exact_order": true,
-            "cofactor": "0x1",
-            "order": format!("0x{}", params.order.to_str_radix(16)),
-            "assumption": "cofactor=1; nP=O and P!=O implies exact order n when n is prime",
-        })),
+    let pt = AffinePoint::Finite { x, y };
+    match curve.point_order_check(&pt) {
+        Ok(true) => CurveCommandResult::ok(serde_json::json!({ "in_prime_subgroup": true })),
+        Ok(false) => CurveCommandResult::ok(serde_json::json!({ "in_prime_subgroup": false })),
         Err(e) => CurveCommandResult::err(e.to_string()),
     }
 }
@@ -268,74 +219,61 @@ fn main() {
             timeout_ms,
             budget,
             mr_rounds,
-            ecm,
+            trial_bound,
+            enable_rho,
+            enable_p1,
+            enable_ecm,
             ecm_b1,
             ecm_b2,
-            ecm_curves,
+            ecm_max_curves,
             checkpoint,
             resume,
             checkpoint_interval,
             checkpoint_auth,
             checkpoint_key_id,
+            max_depth,
         } => {
-            let auth_mode = match checkpoint_auth {
-                CheckpointAuthCli::IntegrityOnly => AuthMode::IntegrityOnly,
-                CheckpointAuthCli::Required => AuthMode::Authenticated,
-            };
             let config = FactorJobConfig {
                 seed,
                 timeout_ms,
                 operation_budget: budget,
                 mr_rounds,
-                enable_ecm: ecm,
+                trial_bound,
+                enable_rho,
+                enable_p1,
+                enable_ecm,
                 ecm_b1,
                 ecm_b2,
-                ecm_max_curves: ecm_curves,
-                checkpoint_path: checkpoint.map(PathBuf::from),
-                resume_path: resume.map(PathBuf::from),
+                ecm_max_curves,
+                checkpoint_path: checkpoint,
+                resume_path: resume,
                 checkpoint_interval_ops: checkpoint_interval,
-                checkpoint_auth: auth_mode,
+                checkpoint_auth: checkpoint_auth.into(),
                 checkpoint_key_id,
-                ..Default::default()
+                max_depth,
             };
-            match factor_to_json(&input, Some(config)) {
-                Ok(out) => println!("{out}"),
+            match FactorJobRunner::run(&input, &config) {
+                Ok(result) => print_json(&factor_to_json(&result)),
                 Err(e) => {
                     eprintln!("error: {e}");
-                    process::exit(1);
+                    std::process::exit(1);
                 }
             }
         }
-        Commands::Primality { input, rounds, seed } => {
-            match primality_to_json(&input, rounds, seed) {
-                Ok(out) => println!("{out}"),
-                Err(e) => {
-                    eprintln!("error: {e}");
-                    process::exit(1);
-                }
-            }
-        }
-        Commands::Verify { file } => {
-            let data = if let Some(path) = file {
-                std::fs::read_to_string(path).unwrap_or_else(|e| {
-                    eprintln!("error: {e}");
-                    process::exit(1);
-                })
+        Commands::Verify { path } => {
+            let text = if path == "-" {
+                use std::io::Read;
+                let mut s = String::new();
+                std::io::stdin().read_to_string(&mut s).expect("stdin");
+                s
             } else {
-                let mut buf = String::new();
-                io::stdin().read_to_string(&mut buf).unwrap_or_else(|e| {
-                    eprintln!("error: {e}");
-                    process::exit(1);
-                });
-                buf
+                std::fs::read_to_string(&path).expect("read result")
             };
-            match verify_json(&data) {
-                Ok(v) => {
-                    println!("{}", serde_json::to_string_pretty(&v).unwrap());
-                }
+            match verify_factorization_json(&text) {
+                Ok(v) => print_json(&v),
                 Err(e) => {
-                    eprintln!("verification failed: {e}");
-                    process::exit(1);
+                    eprintln!("error: {e}");
+                    std::process::exit(1);
                 }
             }
         }
@@ -343,39 +281,24 @@ fn main() {
             let result = match action {
                 CurveAction::Info { curve } => curve_info(&curve),
                 CurveAction::Validate { curve, x, y } => curve_validate(&curve, &x, &y),
-                CurveAction::Multiply {
-                    curve,
-                    scalar,
-                    x,
-                    y,
-                } => curve_multiply(&curve, &scalar, x.as_deref(), y.as_deref()),
+                CurveAction::Multiply { curve, scalar, x, y } => {
+                    curve_multiply(&curve, &scalar, x.as_deref(), y.as_deref())
+                }
                 CurveAction::CheckSubgroup { curve, x, y } => curve_check_subgroup(&curve, &x, &y),
             };
             print_json(&result);
-            if !result.success {
-                process::exit(1);
+            if !result.ok {
+                std::process::exit(1);
             }
         }
         Commands::Info => {
-            println!("BabelPrime {VERSION}");
-            println!("package_version: {VERSION}");
-            println!("result_schema_version: 0.1.0");
-            println!("algorithm_version: 0.3.0");
-            println!("checkpoint_schema_version: 0.3.0");
-            println!(
-                "algorithms: trial_division, perfect_power, miller_rabin, pollard_rho, pollard_p1, ecm_stage1, ecm_stage2"
-            );
-            println!("elliptic_curves: secp256k1 (arithmetic + validation; no ECDLP solver)");
-            println!(
-                "future (not operational): quadratic_sieve, gnfs, quantum_order_finding, ecdlp_solver"
-            );
-            println!(
-                "checkpoint/resume: job-level + ECM curve-boundary + mid-curve scalar-mul; SHA-256 integrity + optional HMAC-SHA-256 authenticity"
-            );
-            println!(
-                "checkpoint auth keys: BABELPRIME_CHECKPOINT_KEY or BABELPRIME_CHECKPOINT_KEY_FILE (never CLI argv)"
-            );
-            println!("security: BigUint arithmetic is not constant-time; research use only");
+            print_json(&serde_json::json!({
+                "name": "babelprime",
+                "version": env!("CARGO_PKG_VERSION"),
+                "schema_version": babelprime_factor::SCHEMA_VERSION,
+                "algorithm_version": babelprime_factor::ALGORITHM_VERSION,
+                "curves": NamedCurveRegistry::default().ids(),
+            }));
         }
     }
 }
