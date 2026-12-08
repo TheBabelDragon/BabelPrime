@@ -32,10 +32,7 @@ fn mid_curve_multiple_forced_positions() {
                     5_000_000,
                     None,
                     None,
-                    Some(EcmCheckpointState {
-                        scalar_mul: Some(sm),
-                        ..env.state
-                    }),
+                    Some(EcmCheckpointState { scalar_mul: Some(sm), ..env.state }),
                     env.operations_consumed,
                     "455839",
                     "pos",
@@ -74,10 +71,7 @@ fn authenticated_checkpoint_must_write_and_load() {
     };
     let interrupted =
         ecm_run(&n, &params, 40, None, Some(&cfg), None, 0, "455839", "authcfg").unwrap();
-    assert!(
-        path.exists(),
-        "authenticated checkpoint must be written: {interrupted:?}"
-    );
+    assert!(path.exists(), "authenticated checkpoint must be written: {interrupted:?}");
 
     let env: CheckpointEnvelope<EcmCheckpointState> =
         load_checkpoint_with_auth(&path, AuthMode::Authenticated, Some(&key))
@@ -192,11 +186,7 @@ fn ecm_prime_no_factor() {
 fn batch_gcd_isolation() {
     let n = BigUint::from(143u32);
     let mut ops = 0u64;
-    let batch = vec![
-        BigUint::from(2u32),
-        BigUint::from(22u32),
-        BigUint::from(3u32),
-    ];
+    let batch = vec![BigUint::from(2u32), BigUint::from(22u32), BigUint::from(3u32)];
     let acc = batch.iter().fold(BigUint::one(), |a, z| (&a * z) % &n);
     let f = batch_gcd_check(&acc, &batch, &n, &mut ops);
     assert_eq!(f, Some(BigUint::from(11u32)));
@@ -205,20 +195,11 @@ fn batch_gcd_isolation() {
 #[test]
 fn differential_add_uses_difference() {
     let n = BigUint::from(97u32);
-    let curve = MontCurve {
-        n: &n,
-        a24: BigUint::from(3u32),
-    };
-    let p = Point {
-        x: BigUint::from(5u32),
-        z: BigUint::one(),
-    };
+    let curve = MontCurve { n: &n, a24: BigUint::from(3u32) };
+    let p = Point { x: BigUint::from(5u32), z: BigUint::one() };
     let mut ops = 0;
     let p2 = curve.double(&p, &mut ops);
     let p3_via_add = curve.add(&p2, &p, &p, &mut ops);
     let p3_via_scalar = curve.scalar_mul(&p, &BigUint::from(3u32), &mut ops);
-    assert_eq!(
-        (&p3_via_add.x * &p3_via_scalar.z) % &n,
-        (&p3_via_scalar.x * &p3_via_add.z) % &n
-    );
+    assert_eq!((&p3_via_add.x * &p3_via_scalar.z) % &n, (&p3_via_scalar.x * &p3_via_add.z) % &n);
 }
