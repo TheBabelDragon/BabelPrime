@@ -8,6 +8,8 @@ members = [
     "crates/babelprime-checkpoint",
     "crates/babelprime-ecm",
     "crates/babelprime-curve",
+    "crates/babelprime-linear-algebra",
+    "crates/babelprime-qs",
     "crates/babelprime-core",
     "crates/babelprime-api",
 ]
@@ -37,6 +39,8 @@ babelprime-verify = { path = "crates/babelprime-verify", version = "0.4.0" }
 babelprime-checkpoint = { path = "crates/babelprime-checkpoint", version = "0.4.0" }
 babelprime-ecm = { path = "crates/babelprime-ecm", version = "0.4.0" }
 babelprime-curve = { path = "crates/babelprime-curve", version = "0.4.0" }
+babelprime-linear-algebra = { path = "crates/babelprime-linear-algebra", version = "0.4.0" }
+babelprime-qs = { path = "crates/babelprime-qs", version = "0.4.0" }
 babelprime-core = { path = "crates/babelprime-core", version = "0.4.0" }
 
 [profile.release]

@@ -194,3 +194,66 @@ fn run_ecm(
     }
 }
 
+fn run_qs(
+    st: &mut State,
+    config: &FactorJobConfig,
+    deadline: Option<Instant>,
+) -> Result<Option<BigUint>, FactorError> {
+    use babelprime_qs::{quadratic_sieve, QsError, QsParams};
+    check(st, config, deadline)?;
+
+    // Checked u64 → usize for relation/dependency limits.
+    let max_relations = usize::try_from(config.qs_max_relations).map_err(|_| {
+        FactorError::InvalidInput("qs_max_relations exceeds platform usize".into())
+    })?;
+    let max_dependencies = usize::try_from(config.qs_max_dependencies).map_err(|_| {
+        FactorError::InvalidInput("qs_max_dependencies exceeds platform usize".into())
+    })?;
+
+    // QS soft budget: 0 means "use remaining global budget".
+    // Global operation_budget == 0 means unlimited (FactorJobConfig contract).
+    let remaining_global = if config.operation_budget == 0 {
+        u64::MAX
+    } else {
+        config.operation_budget.saturating_sub(st.ops)
+    };
+    let qs_budget = if config.qs_operation_budget == 0 {
+        remaining_global
+    } else {
+        config.qs_operation_budget.min(remaining_global)
+    };
+    // If the remaining budget is already zero under a finite global budget, surface exhaustion.
+    if config.operation_budget > 0 && qs_budget == 0 {
+        return Err(FactorError::BudgetExhausted);
+    }
+
+    let params = QsParams {
+        factor_base_bound: config.qs_factor_base_bound,
+        sieve_interval: config.qs_sieve_interval,
+        max_relations,
+        operation_budget: qs_budget,
+        max_dependencies,
+    };
+    match quadratic_sieve(&st.remaining, &params) {
+        Ok(out) => {
+            st.ops = st.ops.saturating_add(out.operations);
+            check(st, config, deadline)?;
+            let f = out.factor;
+            if f.is_one() || f == st.remaining {
+                return Ok(None);
+            }
+            if &st.remaining % &f != BigUint::zero() {
+                return Err(FactorError::Arithmetic(ArithmeticError::InvalidInput(
+                    "QS returned non-divisor".into(),
+                )));
+            }
+            Ok(Some(f))
+        }
+        Err(QsError::BudgetExhausted) => Err(FactorError::BudgetExhausted),
+        Err(QsError::Timeout) => Err(FactorError::Timeout),
+        Err(QsError::NoFactor) | Err(QsError::InputTooSmall) => Ok(None),
+        Err(QsError::InvalidConfig(msg)) | Err(QsError::LinAlg(msg)) => {
+            Err(FactorError::InvalidInput(msg))
+        }
+    }
+}

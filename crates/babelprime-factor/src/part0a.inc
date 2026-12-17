@@ -20,7 +20,13 @@ use std::time::{Duration, Instant};
 use thiserror::Error;
 
 pub const SCHEMA_VERSION: &str = "0.1.0";
-pub const ALGORITHM_VERSION: &str = "0.3.0";
+pub const ALGORITHM_VERSION: &str = "0.4.0";
+
+fn default_qs_fb() -> u64 { 100 }
+fn default_qs_interval() -> u64 { 5000 }
+fn default_qs_max_rel() -> u64 { 200 }
+fn default_qs_max_deps() -> u64 { 32 }
+fn default_qs_budget() -> u64 { 0 }  // 0 => use remaining global budget
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -91,6 +97,20 @@ pub struct FactorJobConfig {
     #[serde(default)]
     pub ecm_b2: u64,
     pub ecm_max_curves: u32,
+    /// Opt-in Quadratic Sieve (disabled by default for stable existing behavior).
+    #[serde(default)]
+    pub enable_qs: bool,
+    #[serde(default = "default_qs_fb")]
+    pub qs_factor_base_bound: u64,
+    #[serde(default = "default_qs_interval")]
+    pub qs_sieve_interval: u64,
+    #[serde(default = "default_qs_max_rel")]
+    pub qs_max_relations: u64,
+    #[serde(default = "default_qs_max_deps")]
+    pub qs_max_dependencies: u64,
+    /// Soft QS operation budget; 0 means use remaining global operation_budget.
+    #[serde(default = "default_qs_budget")]
+    pub qs_operation_budget: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub checkpoint_path: Option<PathBuf>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -120,6 +140,12 @@ impl Default for FactorJobConfig {
             ecm_b1: 2_000,
             ecm_b2: 0,
             ecm_max_curves: 20,
+            enable_qs: false,
+            qs_factor_base_bound: 100,
+            qs_sieve_interval: 5000,
+            qs_max_relations: 200,
+            qs_max_dependencies: 32,
+            qs_operation_budget: 0,
             checkpoint_path: None,
             resume_path: None,
             checkpoint_interval_ops: 50_000,
@@ -137,7 +163,7 @@ impl FactorJobConfig {
             AuthMode::Authenticated => "authenticated",
         };
         let encoded = format!(
-            "v={}|seed={}|timeout={}|budget={}|mr={}|trial={}|rho={}|p1={}|ecm={}|b1={}|b2={}|curves={}|depth={}|auth={}|kid={}",
+            "v={}|seed={}|timeout={}|budget={}|mr={}|trial={}|rho={}|p1={}|ecm={}|b1={}|b2={}|curves={}|qs={}|qsb={}|qsi={}|qsr={}|qsd={}|qso={}|depth={}|auth={}|kid={}",
             ALGORITHM_VERSION,
             self.seed,
             self.timeout_ms,
@@ -150,6 +176,12 @@ impl FactorJobConfig {
             self.ecm_b1,
             self.ecm_b2,
             self.ecm_max_curves,
+            self.enable_qs as u8,
+            self.qs_factor_base_bound,
+            self.qs_sieve_interval,
+            self.qs_max_relations,
+            self.qs_max_dependencies,
+            self.qs_operation_budget,
             self.max_depth,
             auth,
             self.checkpoint_key_id.as_deref().unwrap_or("-"),
