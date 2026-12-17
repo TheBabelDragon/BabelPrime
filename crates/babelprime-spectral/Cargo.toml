@@ -1,0 +1,19 @@
+[package]
+name = "babelprime-spectral"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Exact prime-coordinate arithmetic, multiplicity calculus, jets, and spectral analysis for BabelPrime"
+
+[dependencies]
+num-bigint = { workspace = true }
+num-traits = { workspace = true }
+num-integer = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+babelprime-arithmetic = { workspace = true }
+babelprime-factor = { workspace = true }
+babelprime-primality = { workspace = true }
