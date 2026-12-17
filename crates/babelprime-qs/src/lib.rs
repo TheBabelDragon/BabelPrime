@@ -80,24 +80,9 @@ mod tests {
 
     #[test]
     fn invalid_config() {
-        assert!(QsParams {
-            factor_base_bound: 1,
-            ..Default::default()
-        }
-        .validate()
-        .is_err());
-        assert!(QsParams {
-            max_dependencies: 0,
-            ..Default::default()
-        }
-        .validate()
-        .is_err());
-        assert!(QsParams {
-            operation_budget: 0,
-            ..Default::default()
-        }
-        .validate()
-        .is_err());
+        assert!(QsParams { factor_base_bound: 1, ..Default::default() }.validate().is_err());
+        assert!(QsParams { max_dependencies: 0, ..Default::default() }.validate().is_err());
+        assert!(QsParams { operation_budget: 0, ..Default::default() }.validate().is_err());
     }
 
     #[test]
@@ -161,18 +146,8 @@ mod tests {
     fn negative_relation_sign_column() {
         let q_neg = BigInt::from(-12);
         let fb = vec![
-            FactorBasePrime {
-                p: 2,
-                root1: 0,
-                root2: 0,
-                log_score: 1.0,
-            },
-            FactorBasePrime {
-                p: 3,
-                root1: 0,
-                root2: 0,
-                log_score: 1.0,
-            },
+            FactorBasePrime { p: 2, root1: 0, root2: 0, log_score: 1.0 },
+            FactorBasePrime { p: 3, root1: 0, root2: 0, log_score: 1.0 },
         ];
         let mut ops = 0u64;
         let exp = exact_smooth(&q_neg, &fb, &mut ops, 1000)
