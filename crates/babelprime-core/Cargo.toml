@@ -15,10 +15,7 @@ babelprime-verify = { workspace = true }
 babelprime-checkpoint = { workspace = true }
 babelprime-ecm = { workspace = true }
 babelprime-curve = { workspace = true }
+babelprime-spectral = { workspace = true }
 num-bigint = { workspace = true }
 serde = { workspace = true }
-serde_json = { workspace = true }
-thiserror = { workspace = true }
-
-[dev-dependencies]
 serde_json = { workspace = true }
