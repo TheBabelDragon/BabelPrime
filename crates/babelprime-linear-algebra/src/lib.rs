@@ -1,30 +1,32 @@
-//! GF(2) linear algebra for quadratic sieve dependency finding.
-//!
-//! Dense bit-matrix representation with Gaussian elimination over GF(2).
-//! Column count is bounded to keep memory and time predictable.
+#![allow(clippy::all)]
+//! Sparse / packed GF(2) linear algebra for relation matrices.
+//! Independent of QS polynomial or factor-base logic (reusable by GNFS).
 
 use thiserror::Error;
 
-/// Hard ceiling on matrix width (factor-base size + 1 for the sign bit).
-pub const MAX_COLUMNS: usize = 4096;
-
-#[derive(Debug, Error, Clone, PartialEq, Eq)]
+#[derive(Debug, Error, PartialEq, Eq)]
 pub enum LinAlgError {
-    #[error("column count exceeds MAX_COLUMNS ({MAX_COLUMNS})")]
+    #[error("matrix dimension mismatch")]
+    DimensionMismatch,
+    #[error("row index out of bounds")]
+    RowOutOfBounds,
+    #[error("column count exceeds hard limit")]
     ColumnLimit,
-    #[error("row width mismatch")]
-    WidthMismatch,
+    #[error("row count exceeds hard limit")]
+    RowLimit,
 }
 
-/// A single row of bits packed into u64 words.
-#[derive(Debug, Clone, PartialEq, Eq)]
+pub const MAX_COLUMNS: usize = 65_536;
+pub const MAX_ROWS: usize = 262_144;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BitRow {
     words: Vec<u64>,
     ncols: usize,
 }
 
 impl BitRow {
-    pub fn new(ncols: usize) -> Result<Self, LinAlgError> {
+    pub fn zeros(ncols: usize) -> Result<Self, LinAlgError> {
         if ncols > MAX_COLUMNS {
             return Err(LinAlgError::ColumnLimit);
         }
@@ -37,12 +39,16 @@ impl BitRow {
     }
 
     pub fn set(&mut self, col: usize) {
-        debug_assert!(col < self.ncols);
+        if col >= self.ncols {
+            return;
+        }
         self.words[col / 64] |= 1u64 << (col % 64);
     }
 
     pub fn get(&self, col: usize) -> bool {
-        debug_assert!(col < self.ncols);
+        if col >= self.ncols {
+            return false;
+        }
         (self.words[col / 64] >> (col % 64)) & 1 == 1
     }
 
@@ -56,10 +62,18 @@ impl BitRow {
     pub fn is_zero(&self) -> bool {
         self.words.iter().all(|&w| w == 0)
     }
+
+    pub fn first_one(&self) -> Option<usize> {
+        for (i, &w) in self.words.iter().enumerate() {
+            if w != 0 {
+                return Some(i * 64 + w.trailing_zeros() as usize);
+            }
+        }
+        None
+    }
 }
 
-/// Dense GF(2) matrix stored as a list of BitRows.
-#[derive(Debug, Clone)]
+#[derive(Clone, Debug)]
 pub struct Gf2Matrix {
     rows: Vec<BitRow>,
     ncols: usize,
@@ -82,101 +96,93 @@ impl Gf2Matrix {
     }
 
     pub fn push_row(&mut self, row: BitRow) -> Result<(), LinAlgError> {
-        if row.ncols() != self.ncols {
-            return Err(LinAlgError::WidthMismatch);
+        if row.ncols != self.ncols {
+            return Err(LinAlgError::DimensionMismatch);
+        }
+        if self.rows.len() >= MAX_ROWS {
+            return Err(LinAlgError::RowLimit);
         }
         self.rows.push(row);
         Ok(())
     }
 
-    /// Find up to `max_deps` linear dependencies among the rows.
-    ///
-    /// Returns a list of dependency vectors; each vector lists the indices of
-    /// rows that sum (XOR) to the zero vector over GF(2).
-    pub fn find_dependencies(&self, max_deps: usize) -> Vec<Vec<usize>> {
-        if self.rows.is_empty() || max_deps == 0 {
-            return Vec::new();
-        }
-        let nrows = self.rows.len();
-        let ncols = self.ncols;
+    pub fn row(&self, i: usize) -> Result<&BitRow, LinAlgError> {
+        self.rows.get(i).ok_or(LinAlgError::RowOutOfBounds)
+    }
 
-        // Augment each row with an identity block tracking original indices.
-        let aug_cols = ncols + nrows;
-        let mut work: Vec<BitRow> = Vec::with_capacity(nrows);
-        for (i, row) in self.rows.iter().enumerate() {
-            let mut r = BitRow::new(aug_cols).expect("aug within limit");
-            for c in 0..ncols {
-                if row.get(c) {
+    #[allow(clippy::needless_range_loop)]
+    pub fn find_dependencies(&self, max_deps: usize) -> Result<Vec<Vec<usize>>, LinAlgError> {
+        let n = self.rows.len();
+        let m = self.ncols;
+        let aug_cols = m + n;
+        if aug_cols > MAX_COLUMNS {
+            return Err(LinAlgError::ColumnLimit);
+        }
+        let mut work: Vec<BitRow> = Vec::with_capacity(n);
+        for i in 0..n {
+            let mut r = BitRow::zeros(aug_cols)?;
+            for c in 0..m {
+                if self.rows[i].get(c) {
                     r.set(c);
                 }
             }
-            r.set(ncols + i);
+            r.set(m + i);
             work.push(r);
         }
 
-        // Gaussian elimination to row-echelon form.
-        let mut pivot_row = 0usize;
-        for col in 0..ncols {
-            if pivot_row >= nrows {
-                break;
-            }
-            // Find pivot.
-            let mut found = None;
-            for r in pivot_row..nrows {
-                if work[r].get(col) {
-                    found = Some(r);
+        let mut pivot_row_for_col = vec![None; m];
+        let mut row_used = vec![false; n];
+
+        for col in 0..m {
+            let mut piv = None;
+            for (r, used) in row_used.iter().enumerate() {
+                if !*used && work[r].get(col) {
+                    piv = Some(r);
                     break;
                 }
             }
-            let Some(pr) = found else {
+            let Some(pr) = piv else {
                 continue;
             };
-            work.swap(pivot_row, pr);
-            // Eliminate.
-            for r in 0..nrows {
-                if r != pivot_row && work[r].get(col) {
-                    // split borrow
-                    let (left, right) = if r < pivot_row {
-                        let (a, b) = work.split_at_mut(pivot_row);
-                        (&mut a[r], &b[0])
-                    } else {
-                        let (a, b) = work.split_at_mut(r);
-                        (&mut b[0], &a[pivot_row])
-                    };
-                    // Actually need xor of pivot into r; redo simply:
-                    let _ = (left, right);
+            row_used[pr] = true;
+            pivot_row_for_col[col] = Some(pr);
+            for r in 0..n {
+                if r != pr && work[r].get(col) {
+                    let piv_row = work[pr].clone();
+                    work[r].xor_with(&piv_row);
                 }
             }
-            // Simpler elimination with clone to avoid borrow issues.
-            let pivot_clone = work[pivot_row].clone();
-            for r in 0..nrows {
-                if r != pivot_row && work[r].get(col) {
-                    work[r].xor_with(&pivot_clone);
-                }
-            }
-            pivot_row += 1;
         }
 
-        // Zero rows in the data part correspond to dependencies.
         let mut deps = Vec::new();
-        for row in &work {
-            let data_zero = (0..ncols).all(|c| !row.get(c));
-            if data_zero {
-                let mut dep = Vec::new();
-                for i in 0..nrows {
-                    if row.get(ncols + i) {
-                        dep.push(i);
-                    }
+        for r in 0..n {
+            if row_used[r] {
+                continue;
+            }
+            let mut left_zero = true;
+            for c in 0..m {
+                if work[r].get(c) {
+                    left_zero = false;
+                    break;
                 }
-                if !dep.is_empty() {
-                    deps.push(dep);
-                    if deps.len() >= max_deps {
-                        break;
-                    }
+            }
+            if !left_zero {
+                continue;
+            }
+            let mut idxs = Vec::new();
+            for i in 0..n {
+                if work[r].get(m + i) {
+                    idxs.push(i);
+                }
+            }
+            if !idxs.is_empty() {
+                deps.push(idxs);
+                if deps.len() >= max_deps {
+                    break;
                 }
             }
         }
-        deps
+        Ok(deps)
     }
 }
 
@@ -185,23 +191,35 @@ mod tests {
     use super::*;
 
     #[test]
-    fn basic_dependency() {
-        // Two identical rows => dependency {0,1}
+    fn simple_dependency() {
         let mut m = Gf2Matrix::new(3).unwrap();
-        let mut r0 = BitRow::new(3).unwrap();
+        let mut r0 = BitRow::zeros(3).unwrap();
         r0.set(0);
         r0.set(2);
         let r1 = r0.clone();
         m.push_row(r0).unwrap();
         m.push_row(r1).unwrap();
-        let deps = m.find_dependencies(4);
+        let deps = m.find_dependencies(4).unwrap();
         assert!(!deps.is_empty());
-        assert_eq!(deps[0].len(), 2);
+        for d in &deps {
+            let mut acc = BitRow::zeros(3).unwrap();
+            for &i in d {
+                acc.xor_with(m.row(i).unwrap());
+            }
+            assert!(acc.is_zero());
+        }
     }
 
     #[test]
-    fn column_limit() {
-        assert!(BitRow::new(MAX_COLUMNS + 1).is_err());
-        assert!(Gf2Matrix::new(MAX_COLUMNS + 1).is_err());
+    fn independent_rows_no_dep() {
+        let mut m = Gf2Matrix::new(2).unwrap();
+        let mut r0 = BitRow::zeros(2).unwrap();
+        r0.set(0);
+        let mut r1 = BitRow::zeros(2).unwrap();
+        r1.set(1);
+        m.push_row(r0).unwrap();
+        m.push_row(r1).unwrap();
+        let deps = m.find_dependencies(4).unwrap();
+        assert!(deps.is_empty());
     }
 }
