@@ -1,9 +1,8 @@
 #![allow(
+    unknown_lints,
     clippy::needless_range_loop,
-    clippy::manual_div_ceil,
     clippy::collapsible_if,
     clippy::single_match,
-    clippy::manual_is_multiple_of,
     clippy::needless_question_mark
 )]
 //! Basic single-polynomial Quadratic Sieve (correctness-first).
