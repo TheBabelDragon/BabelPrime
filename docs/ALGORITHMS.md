@@ -16,9 +16,9 @@ Classical Stage-1 methods with operation budgets and deterministic seeds.
 
 Montgomery X:Z arithmetic, Suyama curves, mid-curve resume. Stage 2 is prime-by-prime ladder with batched GCD (correctness-first).
 
-## Quadratic Sieve
+## Quadratic Sieve (correctness-first, v0.1)
 
-Single-polynomial QS with GF(2) dependency search (`babelprime-linear-algebra`). Factor-base selection via Legendre symbol and Tonelli–Shanks. Relation collection around √n with exact smoothness trial division. Dependencies produce factor candidates via gcd(|a±b|, n).
+Single-polynomial QS with GF(2) dependency search. Factor-base via Legendre/Tonelli–Shanks. Relation collection uses **exact smoothness trial division** (not a logarithmic sieve). Dependencies produce candidates via gcd(|X±Y|, n) after exact square check. Budget and optional deadline enforced during collection. Out of scope: multi-polynomial and log-sieve filtering.
 
 ## Truncatable prime chains (v0.1)
 
