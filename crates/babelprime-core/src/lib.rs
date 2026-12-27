@@ -30,6 +30,12 @@ pub use babelprime_qs::{
     build_factor_base, legendre, primes_upto, quadratic_sieve, tonelli_shanks, QsError, QsOutcome,
     QsParams, QS_ALGORITHM_ID, QS_ALGORITHM_VERSION,
 };
+pub use babelprime_truncatable::{
+    classify_truncatable, generate_left_truncatable, generate_right_truncatable, prove,
+    verify_left_truncatable, verify_right_truncatable, NumeralBase, PrimeChain, PrimeProof,
+    SequenceIndex, TruncatableClass, TruncatableConfig, TruncatableError, TruncationDirection,
+    TruncationStep,
+};
 pub use babelprime_verify::{recheck_primality, verify_json, verify_result, VerifyError};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
