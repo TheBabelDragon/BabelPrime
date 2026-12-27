@@ -14,6 +14,7 @@ babelprime-factor = { workspace = true }
 babelprime-verify = { workspace = true }
 babelprime-checkpoint = { workspace = true }
 babelprime-qs = { workspace = true }
+babelprime-truncatable = { workspace = true }
 babelprime-linear-algebra = { workspace = true }
 babelprime-ecm = { workspace = true }
 babelprime-curve = { workspace = true }

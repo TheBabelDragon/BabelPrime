@@ -1,0 +1,17 @@
+[package]
+name = "babelprime-truncatable"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Truncatable prime chain generation, verification, and indexing for BabelPrime"
+
+[dependencies]
+babelprime-arithmetic = { workspace = true }
+babelprime-primality = { workspace = true }
+num-bigint = { workspace = true }
+num-traits = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
