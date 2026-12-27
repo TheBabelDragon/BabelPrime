@@ -1,9 +1,8 @@
 #![allow(
+    unknown_lints,
     clippy::needless_range_loop,
-    clippy::manual_div_ceil,
     clippy::collapsible_if,
     clippy::single_match,
-    clippy::manual_is_multiple_of,
     clippy::needless_question_mark
 )]
 //! Basic single-polynomial Quadratic Sieve implementation.
@@ -214,9 +213,18 @@ pub fn build_factor_base(n: &BigUint, bound: u64) -> Result<Vec<FactorBasePrime>
     for &p in primes.iter().skip(1) {
         let leg = legendre(n, p);
         if leg == 1 || leg == 0 {
-            let root = if leg == 0 { 0 } else { tonelli_shanks(&(n % p), p).unwrap_or(0) };
+            let root = if leg == 0 {
+                0
+            } else {
+                tonelli_shanks(&(n % p), p).unwrap_or(0)
+            };
             let root2 = if p > 2 { (p - root % p) % p } else { root };
-            fb.push(FactorBasePrime { p, root1: root % p, root2, log_score: (p as f64).ln() });
+            fb.push(FactorBasePrime {
+                p,
+                root1: root % p,
+                root2,
+                log_score: (p as f64).ln(),
+            });
         }
     }
     Ok(fb)
@@ -233,7 +241,11 @@ pub fn exact_smooth(
         return Err(QsError::BudgetExhausted);
     }
     let neg = q.sign() == Sign::Minus;
-    let mut v = if neg { (-q).to_biguint().unwrap() } else { q.to_biguint().unwrap() };
+    let mut v = if neg {
+        (-q).to_biguint().unwrap()
+    } else {
+        q.to_biguint().unwrap()
+    };
     if v.is_zero() {
         return Ok(None);
     }
@@ -276,7 +288,11 @@ pub fn quadratic_sieve(n: &BigUint, params: &QsParams) -> Result<QsOutcome, QsEr
     for &p in &[2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31] {
         let pb = BigUint::from(p);
         if n % &pb == BigUint::zero() && n != &pb {
-            return Ok(QsOutcome { factor: pb, operations: 1, relations_used: 0 });
+            return Ok(QsOutcome {
+                factor: pb,
+                operations: 1,
+                relations_used: 0,
+            });
         }
     }
     let fb = build_factor_base(n, params.factor_base_bound)?;
@@ -290,7 +306,8 @@ pub fn quadratic_sieve(n: &BigUint, params: &QsParams) -> Result<QsOutcome, QsEr
     let mut seen_x: BTreeSet<String> = BTreeSet::new();
     let half = params.sieve_interval as i64;
     let mut offset_blocks = 0i64;
-    while relations.len() < params.max_relations && relations.len() < ncols + params.max_dependencies {
+    while relations.len() < params.max_relations && relations.len() < ncols + params.max_dependencies
+    {
         let base_off = offset_blocks * half;
         for dx in -half..=half {
             ops += 1;
@@ -343,7 +360,9 @@ pub fn quadratic_sieve(n: &BigUint, params: &QsParams) -> Result<QsOutcome, QsEr
                 row.set(c);
             }
         }
-        matrix.push_row(row).map_err(|e| QsError::LinAlg(e.to_string()))?;
+        matrix
+            .push_row(row)
+            .map_err(|e| QsError::LinAlg(e.to_string()))?;
     }
     let deps = matrix
         .find_dependencies(params.max_dependencies)
