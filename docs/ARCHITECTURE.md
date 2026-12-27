@@ -18,12 +18,17 @@ babelprime-core
       ├── babelprime-factor
       │         ├── babelprime-primality
       │         ├── babelprime-ecm
+      │         ├── babelprime-qs
       │         ├── babelprime-checkpoint
+      │         └── babelprime-arithmetic
+      ├── babelprime-truncatable
+      │         ├── babelprime-primality
       │         └── babelprime-arithmetic
       ├── babelprime-verify
       │         ├── babelprime-factor
       │         └── babelprime-primality
       ├── babelprime-curve
+      ├── babelprime-linear-algebra
       └── (re-exports)
 ```
 
@@ -38,7 +43,7 @@ A factorization job is described by `FactorJobConfig`:
 - operation budget
 - Miller–Rabin rounds
 - trial-division bound
-- feature flags for rho / p−1 / ECM
+- feature flags for rho / p−1 / ECM / QS
 - ECM B1, optional B2, curve count
 - checkpoint path, interval, auth mode, key id
 - maximum recursion depth
@@ -56,6 +61,12 @@ Computation is pure with respect to this configuration. Persistence and distribu
 
 The versioned `FactorizationResult` document is the sole contract between the engine and consumers. Verification is performed by an independent crate that re-checks divisibility, product reconstruction, and primality claims.
 
+## Truncatable prime crate
+
+`babelprime-truncatable` depends only on `babelprime-arithmetic` and `babelprime-primality`. It is re-exported from `babelprime-core`.
+
+No factorization or ECM dependencies. Sequence membership is discovered by enumeration; no hardcoded OEIS tables.
+
 ## Future backends
 
-Stubs exist for quadratic sieve, GNFS, and quantum order-finding. They return “not available” and are never selected by the dispatcher. ECM Stage 2 is operational.
+Stubs exist for GNFS and quantum order-finding. They return “not available” and are never selected by the dispatcher. ECM Stage 2 and Quadratic Sieve are operational.

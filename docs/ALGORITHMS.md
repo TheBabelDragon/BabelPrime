@@ -1,60 +1,51 @@
 # Algorithms
 
-## Trial division
+## Trial division and perfect powers
 
-Odd-trial loop up to a configured bound.
-
-## Perfect power detection
-
-Detects `n = b^e` for small exponents and recurses on the base.
+Classical trial division up to a configurable bound, plus perfect-power detection via integer nth-root search.
 
 ## Miller–Rabin
 
-Probabilistic primality with configurable rounds and seed.
+Seed-controlled bases. ProvenPrime only after complete trial screening up to √n (or n = 2). ProbablePrime is never upgraded to ProvenPrime.
 
-## Pollard rho
+## Pollard rho and p−1
 
-Brent-style pollard rho with several random polynomials.
-
-## Pollard p−1
-
-Stage-1 style p−1 with bounded exponents.
+Classical Stage-1 methods with operation budgets and deterministic seeds.
 
 ## ECM Stage 1 / Stage 2
 
-Lenstra ECM in Montgomery form with Suyama curves; Stage 2 is prime-by-prime Montgomery ladder with batched GCD (see prior ECM documentation).
+Montgomery X:Z arithmetic, Suyama curves, mid-curve resume. Stage 2 is prime-by-prime ladder with batched GCD (correctness-first).
 
-## Quadratic Sieve (basic, single-polynomial)
+## Quadratic Sieve
 
-Opt-in via `--qs` / `FactorJobConfig::enable_qs` (default **off**).
+Single-polynomial QS with GF(2) dependency search (`babelprime-linear-algebra`). Factor-base selection via Legendre symbol and Tonelli–Shanks. Relation collection around √n with exact smoothness trial division. Dependencies produce factor candidates via gcd(|a±b|, n).
 
-Implemented:
-- Factor base: 2 plus odd primes `p ≤ B` with Legendre(N/p) ∈ {0,1}
-- Modular roots via Tonelli–Shanks
-- Polynomial `Q(x) = (⌊√N⌋ + x)² − N` on `[-M, M]`
-- Logarithmic sieve scores only select candidates; smoothness always confirmed by exact trial division
-- Signed exponent parity (sign column) in the GF(2) matrix
-- Dependency verification against original relation rows; explicit `X² ≡ Y² (mod N)` before GCD
-- Factors from `gcd(X ± Y, N)` with exact divisibility checks
+## Truncatable prime chains (v0.1)
 
-**Not** implemented: large-prime variation, MPQS, SIQS, GNFS.
+BabelPrime can discover and verify **left-truncatable** (LTP), **right-truncatable** (RTP), and **bidirectionally truncatable** (BTP) primes.
 
-Resource limits: factor-base bound, sieve interval, max relations, max dependencies, operation budget.
+### Definitions
 
-## Checkpoint authenticity
+- **Left-truncatable**: every successive left-truncated suffix is prime (e.g. 317 → 17 → 7).
+- **Right-truncatable**: every successive right-truncated prefix is prime (e.g. 3797 → 379 → 37 → 3).
+- **Bidirectional**: both properties hold.
 
-Checkpoints always carry a SHA-256 **integrity** digest (corruption detection). Optional **HMAC-SHA-256 authenticity** binds the full canonical envelope to a secret key provisioned via `BABELPRIME_CHECKPOINT_KEY` (env) or `BABELPRIME_CHECKPOINT_KEY_FILE` (file). Key material is never accepted on CLI arguments and is never serialized into the checkpoint. Integrity-only checkpoints are never silently treated as authenticated.
+Leading zeros are rejected for multi-digit representations. Single-digit primes {2,3,5,7} are the seeds for generation.
 
-## Not operational (stubs only)
+### Primality policy
 
-- General Number Field Sieve
-- Distributed relation collection
-- Quantum order-finding
-- MPQS / SIQS / large-prime variation
+All primality claims reuse `babelprime-primality::miller_rabin`. ProvenPrime is only claimed after complete trial division up to √n (or n = 2). Miller–Rabin probable-prime results are never labelled as formal proofs.
 
-These will never be reported as used in `algorithms_used` until implemented and tested.
+### Data structures
 
-## Complexity honesty
+- `PrimeChain` — original value, classification, truncation steps with evidence.
+- `PrimeProof` — value + `PrimalityEvidence` with explicit proven/probable distinction.
+- `SequenceIndex` — enumerated chains with filters by digit count, direction, chain length, and base.
 
-- Primality testing is in P (AKS) and practical with Miller–Rabin + deterministic witnesses for moderate sizes.
-- General-purpose classical integer factorization has no known polynomial-time algorithm. The best general methods are subexponential (GNFS). BabelPrime’s classical algorithms remain exponential in the bit length of the smallest prime factor for the hard case; ECM Stage 1/2 improves the practical constant for medium-sized factors relative to pure Pollard methods.
+### Numeral bases
+
+Interfaces accept a `NumeralBase` enum. Only decimal is production-supported in v0.1; the design permits future base-N exploration without API breakage.
+
+### Generation
+
+LTP generation prepends digits 1–9 to known LTPs. RTP generation appends digits 0–9 and retains only those that remain fully right-truncatable. Enumeration is deterministic for a fixed `TruncatableConfig` (MR rounds + seed).
