@@ -1,6 +1,5 @@
     #[test]
     fn checkpoint_save_load_integrity() {
-        // Baseline (main 84bae373): direct save_job_checkpoint / load_job_checkpoint integrity.
         let dir = tempdir().unwrap();
         let path = dir.path().join("job.ckpt");
         let cfg = FactorJobConfig {
