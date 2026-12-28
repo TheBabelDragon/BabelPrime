@@ -24,4 +24,6 @@ pub enum RuntimeError {
     Cancelled,
     #[error("retry limit exceeded")]
     RetryLimitExceeded,
+    #[error("lease ownership mismatch: {0}")]
+    LeaseMismatch(String),
 }
