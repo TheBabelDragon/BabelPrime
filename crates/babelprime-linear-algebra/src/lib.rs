@@ -1,4 +1,3 @@
-#![allow(clippy::all)]
 //! Sparse / packed GF(2) linear algebra for relation matrices.
 //! Independent of QS polynomial or factor-base logic (reusable by GNFS).
 
@@ -112,6 +111,9 @@ impl Gf2Matrix {
 
     #[allow(clippy::needless_range_loop)]
     pub fn find_dependencies(&self, max_deps: usize) -> Result<Vec<Vec<usize>>, LinAlgError> {
+        if max_deps == 0 || self.rows.is_empty() {
+            return Ok(Vec::new());
+        }
         let n = self.rows.len();
         let m = self.ncols;
         let aug_cols = m + n;
