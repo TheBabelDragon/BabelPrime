@@ -184,5 +184,6 @@ mod tests {
     }
 
 include!("part2c_rest_a.inc");
+include!("part2c_rest_a_tail.inc");
 include!("part2c_rest_b.inc");
 }
