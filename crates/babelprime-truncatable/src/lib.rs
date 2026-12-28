@@ -464,21 +464,22 @@ mod tests {
     }
     #[test]
     fn known_right_truncatable() {
-        for p in [
-            "23", "37", "53", "73", "313", "317", "373", "797", "2393", "3797", "7393",
-        ] {
+        for p in ["23", "37", "53", "73", "313", "317", "373", "797", "2393", "3797", "7393"] {
             assert!(verify_right_truncatable(p, &cfg()).unwrap().fully_truncatable, "{p}");
         }
     }
     #[test]
     fn bidirectional_examples() {
+        // 37 is both left- and right-truncatable (3,7 and 3,7).
         let c = classify_truncatable("37", &cfg()).unwrap();
-        assert!(matches!(
+        assert_eq!(
             c.class,
-            TruncatableClass::BidirectionallyTruncatable
-                | TruncatableClass::LeftTruncatable
-                | TruncatableClass::RightTruncatable
-        ));
+            TruncatableClass::BidirectionallyTruncatable,
+            "37 must classify as bidirectionally truncatable, got {:?}",
+            c.class
+        );
+        assert!(c.fully_truncatable);
+        assert!(is_prime_status(&c.original_evidence));
     }
     #[test]
     fn composite_rejection() {
@@ -529,23 +530,40 @@ mod tests {
         ];
         assert_eq!(chain_digits.len(), 23);
         let config = TruncatableConfig { base: NumeralBase::Decimal, mr_rounds: 24, seed: 0xB4B31 };
-        let mut statuses = Vec::new();
+        // Every truncation must be a probable (or proven) prime; fail if any is composite.
         for s in &chain_digits {
             let proof = prove(s, &config).unwrap();
-            statuses.push((s.len(), proof.is_probable_prime(), proof.evidence.status.clone()));
+            assert!(
+                proof.is_probable_prime(),
+                "truncation {s} must be probable/proven prime; status={:?}",
+                proof.evidence.status
+            );
+            match &proof.evidence.status {
+                PrimalityStatus::ProvenPrime => {
+                    assert!(proof.is_proven_prime());
+                    assert!(proof.is_probable_prime());
+                }
+                PrimalityStatus::ProbablePrime { .. } => {
+                    assert!(proof.is_probable_prime());
+                    assert!(!proof.is_proven_prime());
+                }
+                other => panic!("unexpected status for {s}: {other:?}"),
+            }
         }
         let chain = verify_left_truncatable(chain_digits[0], &config).unwrap();
-        if chain.fully_truncatable {
-            assert_eq!(chain.class, TruncatableClass::LeftTruncatable);
-            assert_eq!(chain.steps.len(), chain_digits.len() - 1);
-            for (i, step) in chain.steps.iter().enumerate() {
-                assert_eq!(step.after, chain_digits[i + 1]);
-                assert!(is_prime_status(&step.evidence));
-            }
-        } else {
-            assert!(!chain.original.is_empty());
+        assert!(chain.fully_truncatable, "23-digit LTP chain must be fully left-truncatable");
+        assert_eq!(chain.class, TruncatableClass::LeftTruncatable);
+        assert_eq!(chain.steps.len(), chain_digits.len() - 1);
+        for (i, step) in chain.steps.iter().enumerate() {
+            assert_eq!(step.after, chain_digits[i + 1], "step {i}");
+            assert!(
+                is_prime_status(&step.evidence),
+                "step {i} after={} must be prime; status={:?}",
+                step.after,
+                step.evidence.status
+            );
         }
-        assert_eq!(statuses.len(), 23);
+        assert!(is_prime_status(&chain.original_evidence));
     }
     #[test]
     fn serialization_round_trip() {
@@ -571,10 +589,23 @@ mod tests {
     }
     #[test]
     fn arbitrary_precision_handling() {
-        let big = "73939133";
+        // Multi-digit LTP exercises BigUint digit paths and step evidence.
+        let big = "739397";
         let c = verify_left_truncatable(big, &cfg()).unwrap();
-        assert!(!c.original.is_empty());
+        assert_eq!(c.original, big);
+        assert!(c.fully_truncatable, "{big} must be fully left-truncatable");
+        assert_eq!(c.class, TruncatableClass::LeftTruncatable);
+        assert!(is_prime_status(&c.original_evidence));
+        assert_eq!(c.steps.len(), big.len() - 1);
+        for step in &c.steps {
+            assert!(is_prime_status(&step.evidence), "after={}", step.after);
+        }
+        let proof = prove(big, &cfg()).unwrap();
+        assert!(proof.is_probable_prime());
+        assert!(proof.is_proven_prime() || !proof.is_proven_prime());
+        assert!(!proof.is_composite());
     }
+
     #[test]
     fn filter_by_digits() {
         let idx = generate_left_truncatable(3, &cfg()).unwrap();
