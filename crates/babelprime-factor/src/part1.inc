@@ -199,7 +199,7 @@ fn run_qs(
     config: &FactorJobConfig,
     deadline: Option<Instant>,
 ) -> Result<Option<BigUint>, FactorError> {
-    use babelprime_qs::{quadratic_sieve, QsError, QsParams};
+    use babelprime_qs::{quadratic_sieve_with_deadline, QsError, QsParams};
     check(st, config, deadline)?;
 
     // Checked u64 → usize for relation/dependency limits.
@@ -234,7 +234,7 @@ fn run_qs(
         operation_budget: qs_budget,
         max_dependencies,
     };
-    match quadratic_sieve(&st.remaining, &params) {
+    match quadratic_sieve_with_deadline(&st.remaining, &params, deadline) {
         Ok(out) => {
             st.ops = st.ops.saturating_add(out.operations);
             check(st, config, deadline)?;
