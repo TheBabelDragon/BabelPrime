@@ -6,6 +6,8 @@ use num_bigint::BigUint;
 use num_traits::Zero;
 
 /// Recommend config for an input under a named profile.
+///
+/// Explicit `base` / `config_override` algorithmic fields are preserved where set.
 /// QS remains opt-in; never auto-enabled. GNFS/quantum are never selected.
 pub fn recommend(
     input: &BigUint,
@@ -83,12 +85,37 @@ pub fn recommend(
     (cfg, decision)
 }
 
-/// Scale only runtime limits for retry. Algorithmic config / config_hash unchanged.
+/// Returns true if `m` is a finite multiplier in `(0, 1e6]`.
+pub fn is_valid_retry_multiplier(m: f64) -> bool {
+    m.is_finite() && m > 0.0 && m <= 1_000_000.0
+}
+
+/// Scale only runtime limits (budget/timeout) for retry.
+///
+/// Invalid multipliers (zero, negative, NaN, infinity, absurdly large) are ignored
+/// so algorithmic configuration and `config_hash` cannot be silently corrupted.
+/// Even with valid multipliers, only `operation_budget` and `timeout_ms` change.
 pub fn scale_runtime_limits(cfg: &mut FactorJobConfig, budget_mult: f64, timeout_mult: f64) {
-    let b = (cfg.operation_budget as f64 * budget_mult).ceil() as u64;
-    let t = (cfg.timeout_ms as f64 * timeout_mult).ceil() as u64;
-    cfg.operation_budget = b.max(cfg.operation_budget);
-    cfg.timeout_ms = t.max(cfg.timeout_ms);
+    let hash_before = cfg.config_hash();
+    if is_valid_retry_multiplier(budget_mult) {
+        let product = (cfg.operation_budget as f64) * budget_mult;
+        if product.is_finite() && product > 0.0 {
+            let scaled = product.ceil().min(u64::MAX as f64) as u64;
+            cfg.operation_budget = scaled.max(cfg.operation_budget);
+        }
+    }
+    if is_valid_retry_multiplier(timeout_mult) {
+        let product = (cfg.timeout_ms as f64) * timeout_mult;
+        if product.is_finite() && product > 0.0 {
+            let scaled = product.ceil().min(u64::MAX as f64) as u64;
+            cfg.timeout_ms = scaled.max(cfg.timeout_ms);
+        }
+    }
+    debug_assert_eq!(
+        cfg.config_hash(),
+        hash_before,
+        "retry scaling must not change algorithmic config_hash"
+    );
 }
 
 #[cfg(test)]
@@ -117,5 +144,34 @@ mod tests {
         scale_runtime_limits(&mut cfg, 2.0, 2.0);
         assert_eq!(cfg.config_hash(), h0);
         assert!(cfg.operation_budget >= 20_000_000);
+    }
+
+    #[test]
+    fn invalid_multipliers_are_ignored() {
+        let mut cfg = FactorJobConfig::default();
+        let budget0 = cfg.operation_budget;
+        let timeout0 = cfg.timeout_ms;
+        let h0 = cfg.config_hash();
+        for m in [0.0, -1.0, f64::NAN, f64::INFINITY, f64::NEG_INFINITY, 1e20] {
+            scale_runtime_limits(&mut cfg, m, m);
+            assert_eq!(cfg.operation_budget, budget0);
+            assert_eq!(cfg.timeout_ms, timeout0);
+            assert_eq!(cfg.config_hash(), h0);
+        }
+    }
+
+    #[test]
+    fn explicit_base_preserves_seed_and_qs() {
+        let n = BigUint::from(143u32);
+        let base = FactorJobConfig {
+            seed: 0xDEAD,
+            enable_qs: true,
+            ..Default::default()
+        };
+        let (cfg, d) = recommend(&n, StrategyProfile::Baseline, Some(&base));
+        assert_eq!(cfg.seed, 0xDEAD);
+        assert!(cfg.enable_qs);
+        assert!(d.enable_qs);
+        assert_eq!(cfg.config_hash(), d.config_hash);
     }
 }
