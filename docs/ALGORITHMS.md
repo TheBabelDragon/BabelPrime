@@ -46,6 +46,48 @@ This is a **correctness-first** classical Stage 2. It is slower than an optimise
 
 Outcomes distinguish Stage-1 factor, Stage-2 factor, no factor, interrupted, and invalid configuration.
 
+### Quadratic Sieve (correctness-first, v0.1)
+
+Single-polynomial QS (`babelprime-qs`), **opt-in** via `FactorJobConfig::enable_qs` / CLI `--qs` (disabled by default).
+
+- **Factor base:** primes p for which `(n/p) = 1` (Legendre), with square roots via Tonelli–Shanks.
+- **Relations:** exact smoothness trial division over the factor base (not a logarithmic sieve). Signed relations are retained.
+- **Linear algebra:** GF(2) dependency search (`babelprime-linear-algebra`) over the relation matrix.
+- **Factor extraction:** only after verifying `X² ≡ Y² (mod n)` exactly; candidates are `gcd(|X±Y|, n)`. Trivial factors (1 or n) and non-divisors are rejected.
+- **Resources:** operation budget and optional wall-clock deadline enforced during collection; allocation bounds on factor-base size and relation count.
+
+Out of scope for v0.1: multi-polynomial QS, log-sieve filtering, large-prime variants.
+
+### Truncatable prime chains (v0.1)
+
+BabelPrime can discover and verify **left-truncatable** (LTP), **right-truncatable** (RTP), and **bidirectionally truncatable** (BTP) primes via `babelprime-truncatable` (independently testable; re-exported from `babelprime-core`).
+
+**Definitions**
+
+- **Left-truncatable:** every successive left-truncated suffix is prime (e.g. 317 → 17 → 7).
+- **Right-truncatable:** every successive right-truncated prefix is prime (e.g. 3797 → 379 → 37 → 3).
+- **Bidirectional:** both properties hold.
+
+Leading zeros are rejected for multi-digit representations. Single-digit primes {2,3,5,7} are the seeds for generation.
+
+**Primality policy**
+
+All primality claims reuse `babelprime-primality::miller_rabin`. `ProvenPrime` is only claimed after complete trial division up to √n (or n = 2). Miller–Rabin probable-prime results are never labelled as formal proofs.
+
+**Data structures**
+
+- `PrimeChain` — original value, classification, truncation steps with evidence.
+- `PrimeProof` — value + `PrimalityEvidence` with explicit proven/probable distinction.
+- `SequenceIndex` — enumerated chains with filters by digit count, direction, chain length, and base.
+
+**Numeral bases**
+
+Interfaces accept a `NumeralBase` enum. Only decimal is production-supported in v0.1; the design permits future base-N exploration without API breakage.
+
+**Generation**
+
+LTP generation prepends digits 1–9 to known LTPs. RTP generation appends digits 0–9 and retains only those that remain fully right-truncatable. Enumeration is deterministic for a fixed `TruncatableConfig` (MR rounds + seed).
+
 ### Recursive decomposition
 After each non-trivial factor is found it is divided out completely (all powers). The cofactor and, when necessary, the factor itself are re-submitted to the dispatcher.
 
@@ -53,9 +95,10 @@ After each non-trivial factor is found it is divided out completely (all powers)
 
 Checkpoints always carry a SHA-256 **integrity** digest (corruption detection). Optional **HMAC-SHA-256 authenticity** binds the full canonical envelope to a secret key provisioned via `BABELPRIME_CHECKPOINT_KEY` (env) or `BABELPRIME_CHECKPOINT_KEY_FILE` (file). Key material is never accepted on CLI arguments and is never serialized into the checkpoint. Integrity-only checkpoints are never silently treated as authenticated.
 
+`FactorJobConfig::config_hash` covers algorithmic settings only (seed, algorithm enables/bounds, auth mode). Runtime limits `timeout_ms` and `operation_budget` are excluded so a checkpoint written under a tight interrupt budget can be resumed with a larger budget under the same algorithm configuration.
+
 ## Not operational (stubs only)
 
-- Quadratic sieve
 - General Number Field Sieve
 - Distributed relation collection
 - Quantum order-finding
@@ -65,4 +108,4 @@ These will never be reported as used in `algorithms_used` until implemented and 
 ## Complexity honesty
 
 - Primality testing is in P (AKS) and practical with Miller–Rabin + deterministic witnesses for moderate sizes.
-- General-purpose classical integer factorization has no known polynomial-time algorithm. The best general methods are subexponential (GNFS). BabelPrime’s classical algorithms remain exponential in the bit length of the smallest prime factor for the hard case; ECM Stage 1/2 improves the practical constant for medium-sized factors relative to pure Pollard methods.
+- General-purpose classical integer factorization has no known polynomial-time algorithm. The best general methods are subexponential (GNFS). BabelPrime’s classical algorithms remain exponential in the bit length of the smallest prime factor for the hard case; ECM Stage 1/2 improves the practical constant for medium-sized factors relative to pure Pollard methods. The correctness-first QS is intended for moderate composites and research verification, not production-scale RSA moduli.

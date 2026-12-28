@@ -221,6 +221,14 @@ fn decompose(
         }
     }
 
+    if config.enable_qs {
+        if let Some(f) = run_qs(st, config, deadline)? {
+            st.record("quadratic_sieve");
+            divide_out(st, &f, config, deadline)?;
+            return decompose(st, config, deadline, None);
+        }
+    }
+
     Ok(())
 }
 
@@ -241,4 +249,3 @@ fn divide_out(
     }
     Ok(())
 }
-

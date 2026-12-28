@@ -1,0 +1,11 @@
+[package]
+name = "babelprime-linear-algebra"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+authors.workspace = true
+description = "Sparse GF(2) linear algebra for Quadratic Sieve and future GNFS"
+
+[dependencies]
+thiserror = { workspace = true }
