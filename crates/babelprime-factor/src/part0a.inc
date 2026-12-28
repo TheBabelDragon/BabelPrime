@@ -158,16 +158,18 @@ impl Default for FactorJobConfig {
 
 impl FactorJobConfig {
     pub fn config_hash(&self) -> String {
+        // Algorithmic configuration only. Runtime limits (operation_budget,
+        // timeout_ms) are excluded so a checkpoint written under a tight
+        // interrupt budget can be resumed with a larger budget under the same
+        // algorithm settings.
         let auth = match self.checkpoint_auth {
             AuthMode::IntegrityOnly => "integrity",
             AuthMode::Authenticated => "authenticated",
         };
         let encoded = format!(
-            "v={}|seed={}|timeout={}|budget={}|mr={}|trial={}|rho={}|p1={}|ecm={}|b1={}|b2={}|curves={}|qs={}|qsb={}|qsi={}|qsr={}|qsd={}|qso={}|depth={}|auth={}|kid={}",
+            "v={}|seed={}|mr={}|trial={}|rho={}|p1={}|ecm={}|b1={}|b2={}|curves={}|qs={}|qsb={}|qsi={}|qsr={}|qsd={}|qso={}|depth={}|auth={}|kid={}",
             ALGORITHM_VERSION,
             self.seed,
-            self.timeout_ms,
-            self.operation_budget,
             self.mr_rounds,
             self.trial_bound,
             self.enable_rho as u8,
