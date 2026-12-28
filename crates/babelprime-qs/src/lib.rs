@@ -91,11 +91,11 @@ mod tests {
             max_dependencies: 32,
         };
         let err = quadratic_sieve(&n, &p).unwrap_err();
-        assert_eq!(
-            err,
-            QsError::BudgetExhausted,
+        assert!(
+            matches!(err, QsError::BudgetExhausted(_)),
             "must surface BudgetExhausted under a deterministic finite budget, got {err:?}"
         );
+        assert!(err.operations() > 0);
     }
 
     #[test]
@@ -111,7 +111,7 @@ mod tests {
         };
         let deadline = Some(Instant::now() - Duration::from_millis(1));
         let err = quadratic_sieve_with_deadline(&n, &p, deadline).unwrap_err();
-        assert_eq!(err, QsError::Timeout, "must surface Timeout, got {err:?}");
+        assert!(matches!(err, QsError::Timeout(_)), "must surface Timeout, got {err:?}");
     }
 
     #[test]
