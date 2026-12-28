@@ -11,6 +11,7 @@ use babelprime_linear_algebra::{BitRow, Gf2Matrix};
 use num_bigint::{BigInt, BigUint, Sign};
 use num_traits::{One, Signed, Zero};
 use std::collections::BTreeSet;
+use std::time::Instant;
 use thiserror::Error;
 
 pub const QS_ALGORITHM_ID: &str = "quadratic_sieve";
@@ -22,8 +23,12 @@ pub enum QsError {
     InvalidConfig(String),
     #[error("operation budget exhausted")]
     BudgetExhausted,
+    #[error("QS timed out")]
+    Timeout,
     #[error("no factor found")]
     NoFactor,
+    #[error("input too small for QS")]
+    InputTooSmall,
     #[error("linear algebra: {0}")]
     LinAlg(String),
 }
@@ -63,9 +68,7 @@ impl QsParams {
         if self.operation_budget == 0 {
             return Err(QsError::InvalidConfig("operation_budget must be > 0".into()));
         }
-        if self.max_dependencies == 0 {
-            return Err(QsError::InvalidConfig("max_dependencies must be > 0".into()));
-        }
+        // max_dependencies == 0 means collect-only (no dependency search).
         Ok(())
     }
 }
@@ -281,9 +284,22 @@ fn isqrt_ceil(n: &BigUint) -> BigUint {
 }
 
 pub fn quadratic_sieve(n: &BigUint, params: &QsParams) -> Result<QsOutcome, QsError> {
+    quadratic_sieve_with_deadline(n, params, None)
+}
+
+pub fn quadratic_sieve_with_deadline(
+    n: &BigUint,
+    params: &QsParams,
+    deadline: Option<Instant>,
+) -> Result<QsOutcome, QsError> {
     params.validate()?;
+    if let Some(d) = deadline {
+        if Instant::now() >= d {
+            return Err(QsError::Timeout);
+        }
+    }
     if n <= &BigUint::one() {
-        return Err(QsError::InvalidConfig("n must be > 1".into()));
+        return Err(QsError::InputTooSmall);
     }
     for &p in &[2u64, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31] {
         let pb = BigUint::from(p);
@@ -310,9 +326,14 @@ pub fn quadratic_sieve(n: &BigUint, params: &QsParams) -> Result<QsOutcome, QsEr
     {
         let base_off = offset_blocks * half;
         for dx in -half..=half {
-            ops += 1;
+            ops = ops.saturating_add(1);
             if ops > params.operation_budget {
                 break;
+            }
+            if let Some(d) = deadline {
+                if Instant::now() >= d {
+                    return Err(QsError::Timeout);
+                }
             }
             let x_signed = base_off + dx;
             let x = if x_signed >= 0 {
@@ -352,6 +373,9 @@ pub fn quadratic_sieve(n: &BigUint, params: &QsParams) -> Result<QsOutcome, QsEr
         }
         return Err(QsError::NoFactor);
     }
+    if params.max_dependencies == 0 {
+        return Err(QsError::NoFactor);
+    }
     let mut matrix = Gf2Matrix::new(ncols).map_err(|e| QsError::LinAlg(e.to_string()))?;
     for (_x, exp) in &relations {
         let mut row = BitRow::zeros(ncols).map_err(|e| QsError::LinAlg(e.to_string()))?;
@@ -376,7 +400,7 @@ pub fn quadratic_sieve(n: &BigUint, params: &QsParams) -> Result<QsOutcome, QsEr
             let x2 = x * x;
             let q = x2 - BigInt::from(n.clone());
             q_prod *= q;
-            ops += 1;
+            ops = ops.saturating_add(1);
         }
         let a = x_prod.abs().to_biguint().unwrap_or_default();
         let q_abs = q_prod.abs().to_biguint().unwrap_or_default();
@@ -389,7 +413,7 @@ pub fn quadratic_sieve(n: &BigUint, params: &QsParams) -> Result<QsOutcome, QsEr
         for candidate in [(&a_bi - &b_bi).abs(), &a_bi + &b_bi] {
             if let Some(g_uint) = candidate.to_biguint() {
                 let g = gcd(&g_uint, n);
-                if g > BigUint::one() && &g < n {
+                if g > BigUint::one() && &g < n && n % &g == BigUint::zero() {
                     return Ok(QsOutcome {
                         factor: g,
                         operations: ops,
