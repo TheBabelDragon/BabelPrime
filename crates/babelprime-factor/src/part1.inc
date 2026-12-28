@@ -249,9 +249,20 @@ fn run_qs(
             }
             Ok(Some(f))
         }
-        Err(QsError::BudgetExhausted) => Err(FactorError::BudgetExhausted),
-        Err(QsError::Timeout) => Err(FactorError::Timeout),
-        Err(QsError::NoFactor) | Err(QsError::InputTooSmall) => Ok(None),
+        // Account for QS work on every terminal path so global budget cannot be bypassed.
+        Err(e @ QsError::BudgetExhausted(_)) => {
+            st.ops = st.ops.saturating_add(e.operations());
+            Err(FactorError::BudgetExhausted)
+        }
+        Err(e @ QsError::Timeout(_)) => {
+            st.ops = st.ops.saturating_add(e.operations());
+            Err(FactorError::Timeout)
+        }
+        Err(e @ QsError::NoFactor(_)) => {
+            st.ops = st.ops.saturating_add(e.operations());
+            Ok(None)
+        }
+        Err(QsError::InputTooSmall) => Ok(None),
         Err(QsError::InvalidConfig(msg)) | Err(QsError::LinAlg(msg)) => {
             Err(FactorError::InvalidInput(msg))
         }
