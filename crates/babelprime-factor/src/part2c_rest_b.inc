@@ -1,5 +1,35 @@
     #[test]
     fn checkpoint_config_mismatch_rejected() {
+        // Baseline (main 84bae373): direct checkpoint API — changed seed and changed input.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("job.ckpt");
+        let cfg = FactorJobConfig {
+            seed: 42,
+            ..Default::default()
+        };
+        let mut factors = BTreeMap::new();
+        factors.insert(BigUint::from(7u32), 1u32);
+        save_job_checkpoint(
+            &path,
+            "91",
+            &cfg,
+            &BigUint::from(13u32),
+            &factors,
+            &["trial_division".into()],
+            10,
+            None,
+        )
+        .unwrap();
+
+        let mut bad = cfg.clone();
+        bad.seed = 99;
+        assert!(load_job_checkpoint(&path, "91", &bad).is_err());
+        assert!(load_job_checkpoint(&path, "15", &cfg).is_err());
+    }
+
+    #[test]
+    fn checkpoint_config_mismatch_rejected_e2e_resume() {
+        // Additional end-to-end resume path: seed change rejected via factorize resume.
         let dir = tempdir().unwrap();
         let path = dir.path().join("ck.json");
         let base = FactorJobConfig {
@@ -32,9 +62,20 @@
 
     #[test]
     fn corrupted_checkpoint_rejected() {
+        // Baseline (main 84bae373): direct load_job_checkpoint on corrupt payload.
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("bad.ckpt");
+        fs::write(&path, b"{not valid json").unwrap();
+        let cfg = FactorJobConfig::default();
+        assert!(load_job_checkpoint(&path, "91", &cfg).is_err());
+    }
+
+    #[test]
+    fn corrupted_checkpoint_rejected_e2e_resume() {
+        // Additional: corrupt resume_path rejected via factorize.
         let dir = tempdir().unwrap();
         let path = dir.path().join("bad.json");
-        fs::write(&path, "{not valid json").unwrap();
+        fs::write(&path, b"{not valid json").unwrap();
         let cfg = FactorJobConfig {
             resume_path: Some(path),
             ..Default::default()
