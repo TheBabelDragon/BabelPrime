@@ -361,13 +361,28 @@ mod tests {
                 seed: 42,
                 enable_ecm: false,
                 enable_qs: false,
+                trial_bound: 1_000_000,
+                enable_rho: true,
+                enable_p1: true,
                 ..Default::default()
             },
         )
         .unwrap();
-        if resumed.completeness == Completeness::Complete {
-            assert_eq!(factors_product(&resumed), n);
-            assert_eq!(factors_product(&full), n);
+        // Resumed factorization of this deterministic input must complete.
+        assert_eq!(
+            resumed.completeness,
+            Completeness::Complete,
+            "resumed job must complete; meta={:?}",
+            resumed.execution_metadata
+        );
+        assert_eq!(full.completeness, Completeness::Complete);
+        assert_eq!(factors_product(&resumed), n);
+        assert_eq!(factors_product(&full), n);
+        assert_eq!(factors_product(&resumed), factors_product(&full));
+        assert_eq!(resumed.discovered_factors.len(), full.discovered_factors.len());
+        for (a, b) in resumed.discovered_factors.iter().zip(full.discovered_factors.iter()) {
+            assert_eq!(a.prime.0, b.prime.0);
+            assert_eq!(a.exponent, b.exponent);
         }
     }
 
@@ -433,6 +448,7 @@ mod tests {
         let full = factorize(&n, &base).unwrap();
         assert_eq!(full.completeness, Completeness::Complete);
         assert_eq!(factors_product(&full), n);
+        assert_eq!(full.discovered_factors.len(), 2);
 
         let interrupted = FactorJobConfig {
             operation_budget: 15,
@@ -447,6 +463,13 @@ mod tests {
             path.exists(),
             "checkpoint must be written for resume equivalence"
         );
+        let data = fs::read_to_string(&path).unwrap();
+        assert!(data.contains("schema_version"), "missing schema_version: {data}");
+        assert!(data.contains("remaining"), "missing remaining: {data}");
+        assert!(
+            data.contains("config_hash") || data.contains("operations_consumed"),
+            "missing integrity/ops fields: {data}"
+        );
 
         let resumed_cfg = FactorJobConfig {
             operation_budget: 5_000_000,
@@ -454,13 +477,25 @@ mod tests {
             ..base.clone()
         };
         let resumed = factorize(&n, &resumed_cfg).unwrap();
-        assert_eq!(full.completeness, resumed.completeness);
+        // Incomplete resume is not equivalence: require a finished factorization.
+        assert_eq!(
+            resumed.completeness,
+            Completeness::Complete,
+            "resumed job must complete; meta={:?}",
+            resumed.execution_metadata
+        );
         assert_eq!(factors_product(&full), factors_product(&resumed));
         assert_eq!(factors_product(&resumed), n);
+        assert_eq!(full.discovered_factors.len(), resumed.discovered_factors.len());
+        for (fa, fb) in full.discovered_factors.iter().zip(resumed.discovered_factors.iter()) {
+            assert_eq!(fa.prime.0, fb.prime.0);
+            assert_eq!(fa.exponent, fb.exponent);
+        }
         assert_eq!(
             full.reproducibility_metadata.config_hash,
             resumed.reproducibility_metadata.config_hash
         );
+        assert_eq!(resumed.reproducibility_metadata.seed, base.seed);
     }
 
     #[test]
