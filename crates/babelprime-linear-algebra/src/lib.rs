@@ -30,10 +30,7 @@ impl BitRow {
             return Err(LinAlgError::ColumnLimit);
         }
         let nwords = ncols.div_ceil(64);
-        Ok(Self {
-            words: vec![0u64; nwords],
-            ncols,
-        })
+        Ok(Self { words: vec![0u64; nwords], ncols })
     }
 
     pub fn ncols(&self) -> usize {
@@ -86,10 +83,7 @@ impl Gf2Matrix {
         if ncols > MAX_COLUMNS {
             return Err(LinAlgError::ColumnLimit);
         }
-        Ok(Self {
-            rows: Vec::new(),
-            ncols,
-        })
+        Ok(Self { rows: Vec::new(), ncols })
     }
 
     pub fn ncols(&self) -> usize {
