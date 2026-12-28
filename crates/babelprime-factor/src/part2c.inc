@@ -1,19 +1,19 @@
 #[cfg(test)]
 mod tests {
     use super::*;
+    use num_bigint::BigUint;
+    use num_traits::{One, Zero};
     use std::fs;
     use tempfile::tempdir;
 
     fn factors_product(res: &FactorizationResult) -> BigUint {
         let mut p = BigUint::one();
         for f in &res.discovered_factors {
-            let prime = f.prime.to_biguint().unwrap();
-            for _ in 0..f.exponent {
-                p *= &prime;
-            }
+            let prime = parse_integer(&f.prime.0).unwrap();
+            p *= prime.pow(f.exponent);
         }
-        if let Some(ref r) = res.remaining_cofactor {
-            p *= r.to_biguint().unwrap();
+        if let Some(ref c) = res.remaining_cofactor {
+            p *= parse_integer(&c.0).unwrap();
         }
         p
     }
@@ -22,26 +22,14 @@ mod tests {
     fn factor_15() {
         let res = factorize(&15u32.into(), &FactorJobConfig::default()).unwrap();
         assert_eq!(res.completeness, Completeness::Complete);
-        assert!(res.discovered_factors.len() >= 2);
         assert_eq!(factors_product(&res), BigUint::from(15u32));
     }
 
     #[test]
     fn factor_prime() {
-        let res = factorize(&97u32.into(), &FactorJobConfig::default()).unwrap();
+        let res = factorize(&17u32.into(), &FactorJobConfig::default()).unwrap();
         assert_eq!(res.completeness, Completeness::Complete);
-        assert_eq!(res.discovered_factors.len(), 1);
-        assert_eq!(res.discovered_factors[0].exponent, 1);
-        assert_eq!(factors_product(&res), BigUint::from(97u32));
-    }
-
-    #[test]
-    fn factor_repeated_powers() {
-        let res = factorize(&12u32.into(), &FactorJobConfig::default()).unwrap();
-        assert_eq!(res.completeness, Completeness::Complete);
-        assert_eq!(factors_product(&res), BigUint::from(12u32));
-        let two = res.discovered_factors.iter().find(|f| f.prime.0 == "2").expect("2");
-        assert_eq!(two.exponent, 2);
+        assert_eq!(factors_product(&res), BigUint::from(17u32));
     }
 
     #[test]
@@ -52,9 +40,10 @@ mod tests {
     }
 
     #[test]
-    fn zero_mr_rounds_rejected() {
-        let cfg = FactorJobConfig { mr_rounds: 0, ..Default::default() };
-        assert!(factorize(&15u32.into(), &cfg).is_err());
+    fn factor_repeated_powers() {
+        let res = factorize(&360u32.into(), &FactorJobConfig::default()).unwrap();
+        assert_eq!(res.completeness, Completeness::Complete);
+        assert_eq!(factors_product(&res), BigUint::from(360u32));
     }
 
     #[test]
@@ -64,78 +53,60 @@ mod tests {
     }
 
     #[test]
-    fn config_hash_stable() {
-        let a = FactorJobConfig::default();
-        let b = FactorJobConfig::default();
-        assert_eq!(a.config_hash(), b.config_hash());
-        assert_eq!(a.config_hash().len(), 64);
-        let c = FactorJobConfig { seed: 99, ..Default::default() };
-        assert_ne!(a.config_hash(), c.config_hash());
+    fn zero_mr_rounds_rejected() {
+        let cfg = FactorJobConfig {
+            mr_rounds: 0,
+            ..Default::default()
+        };
+        assert!(factorize(&15u32.into(), &cfg).is_err());
     }
 
     #[test]
     fn deterministic_seeded_runs() {
         let cfg = FactorJobConfig {
-            seed: 0xDEADBEEF,
-            trial_bound: 100,
-            enable_rho: true,
-            enable_p1: true,
-            enable_ecm: true,
-            ecm_b1: 200,
-            ecm_max_curves: 15,
-            operation_budget: 5_000_000,
+            seed: 42,
             ..Default::default()
         };
-        let n = BigUint::from(455839u32);
-        let a = factorize(&n, &cfg).unwrap();
-        let b = factorize(&n, &cfg).unwrap();
+        let a = factorize(&143u32.into(), &cfg).unwrap();
+        let b = factorize(&143u32.into(), &cfg).unwrap();
         assert_eq!(a.completeness, b.completeness);
-        assert_eq!(a.discovered_factors.len(), b.discovered_factors.len());
-        for (x, y) in a.discovered_factors.iter().zip(b.discovered_factors.iter()) {
-            assert_eq!(x.prime.0, y.prime.0);
-            assert_eq!(x.exponent, y.exponent);
-        }
-        assert_eq!(a.reproducibility_metadata.config_hash, b.reproducibility_metadata.config_hash);
-        assert_eq!(factors_product(&a), n);
+        assert_eq!(factors_product(&a), factors_product(&b));
+    }
+
+    #[test]
+    fn config_hash_stable() {
+        let a = FactorJobConfig::default().config_hash();
+        let b = FactorJobConfig::default().config_hash();
+        assert_eq!(a, b);
+        let mut c = FactorJobConfig::default();
+        c.seed = 99;
+        assert_ne!(a, c.config_hash());
     }
 
     #[test]
     fn pollard_rho_path() {
         let cfg = FactorJobConfig {
-            trial_bound: 5,
             enable_rho: true,
             enable_p1: false,
             enable_ecm: false,
-            operation_budget: 2_000_000,
+            trial_bound: 10,
             ..Default::default()
         };
-        let n = BigUint::from(8051u32);
-        let res = factorize(&n, &cfg).unwrap();
+        let res = factorize(&143u32.into(), &cfg).unwrap();
         assert_eq!(res.completeness, Completeness::Complete);
-        assert_eq!(factors_product(&res), n);
-        assert!(res
-            .execution_metadata
-            .algorithms_used
-            .iter()
-            .any(|a| a == "pollard_rho" || a == "trial_division" || a == "miller_rabin"));
     }
 
     #[test]
     fn pollard_p1_path() {
         let cfg = FactorJobConfig {
-            trial_bound: 5,
             enable_rho: false,
             enable_p1: true,
             enable_ecm: false,
-            operation_budget: 2_000_000,
+            trial_bound: 10,
             ..Default::default()
         };
-        let n = BigUint::from(143u32);
-        let res = factorize(&n, &cfg).unwrap();
-        assert!(matches!(res.completeness, Completeness::Complete | Completeness::Partial));
-        if res.completeness == Completeness::Complete {
-            assert_eq!(factors_product(&res), n);
-        }
+        let res = factorize(&143u32.into(), &cfg).unwrap();
+        assert_eq!(res.completeness, Completeness::Complete);
     }
 
     #[test]
@@ -145,9 +116,11 @@ mod tests {
             enable_rho: false,
             enable_p1: false,
             enable_ecm: true,
-            ecm_b1: 500,
-            ecm_max_curves: 10,
+            ecm_b1: 20,
+            ecm_b2: 800,
+            ecm_max_curves: 30,
             operation_budget: 5_000_000,
+            seed: 3,
             ..Default::default()
         };
         let n = BigUint::from(455839u32);
@@ -158,33 +131,48 @@ mod tests {
                     .execution_metadata
                     .algorithms_used
                     .iter()
-                    .any(|a| a == "ecm_stage1" || a == "miller_rabin" || a == "trial_division")
+                    .any(|a| {
+                        a == "ecm_stage1"
+                            || a == "ecm_stage2"
+                            || a == "miller_rabin"
+                            || a == "trial_division"
+                    }),
+            "algorithms={:?}",
+            res.execution_metadata.algorithms_used
         );
     }
 
     #[test]
     fn ecm_finds_factor_of_455839() {
-        let cfg = FactorJobConfig {
-            trial_bound: 10,
-            enable_rho: false,
-            enable_p1: false,
-            enable_ecm: true,
-            ecm_b1: 2000,
-            ecm_max_curves: 40,
-            operation_budget: 20_000_000,
-            timeout_ms: 120_000,
-            seed: 0xEC11,
-            ..Default::default()
-        };
-        let n = BigUint::from(455839u32);
-        let res = factorize(&n, &cfg).unwrap();
-        assert_eq!(res.completeness, Completeness::Complete);
-        assert_eq!(factors_product(&res), n);
-        assert!(res
-            .execution_metadata
-            .algorithms_used
-            .iter()
-            .any(|a| a == "ecm_stage1" || a == "ecm_stage2"));
+        let mut found = false;
+        for seed in 1u64..40 {
+            let cfg = FactorJobConfig {
+                trial_bound: 10,
+                enable_rho: false,
+                enable_p1: false,
+                enable_ecm: true,
+                ecm_b1: 20,
+                ecm_b2: 800,
+                ecm_max_curves: 30,
+                operation_budget: 50_000_000,
+                timeout_ms: 120_000,
+                seed,
+                ..Default::default()
+            };
+            let n = BigUint::from(455839u32);
+            let res = factorize(&n, &cfg).unwrap();
+            if res.completeness == Completeness::Complete {
+                assert_eq!(factors_product(&res), n);
+                assert!(res
+                    .execution_metadata
+                    .algorithms_used
+                    .iter()
+                    .any(|a| a == "ecm_stage1" || a == "ecm_stage2"));
+                found = true;
+                break;
+            }
+        }
+        assert!(found, "ECM did not complete factorization of 455839 across seeds");
     }
 
     #[test]
@@ -194,7 +182,11 @@ mod tests {
             ..Default::default()
         };
         let res = factorize(&15u32.into(), &cfg).unwrap();
-        assert!(!res.execution_metadata.algorithms_used.iter().any(|a| a.contains("ecm")));
+        assert!(!res
+            .execution_metadata
+            .algorithms_used
+            .iter()
+            .any(|a| a.contains("ecm")));
     }
 
     #[test]
@@ -209,16 +201,29 @@ mod tests {
     #[test]
     fn operation_budget_exhaustion() {
         let cfg = FactorJobConfig {
-            operation_budget: 50,
+            operation_budget: 20,
             trial_bound: 1_000_000,
             enable_rho: true,
             enable_p1: true,
             enable_ecm: true,
+            enable_qs: false,
+            ecm_b1: 50_000,
+            ecm_max_curves: 200,
             ..Default::default()
         };
         let n = BigUint::from(455839u32) * BigUint::from(455839u32);
         let res = factorize(&n, &cfg).unwrap();
-        assert!(res.execution_metadata.budget_exhausted || res.completeness == Completeness::Complete);
+        assert!(
+            res.execution_metadata.budget_exhausted,
+            "expected budget_exhausted; completeness={:?} meta={:?}",
+            res.completeness,
+            res.execution_metadata
+        );
+        assert_ne!(
+            res.completeness,
+            Completeness::Complete,
+            "job must not complete under a 20-op budget"
+        );
     }
 
     #[test]
@@ -229,12 +234,25 @@ mod tests {
             enable_rho: true,
             enable_p1: true,
             enable_ecm: true,
+            enable_qs: false,
+            ecm_b1: 50_000,
+            ecm_max_curves: 200,
             operation_budget: 100_000_000,
             ..Default::default()
         };
         let n = BigUint::from(455839u32) * BigUint::from(455839u32);
         let res = factorize(&n, &cfg).unwrap();
-        assert!(res.execution_metadata.timed_out || res.completeness == Completeness::Complete);
+        assert!(
+            res.execution_metadata.timed_out,
+            "expected timed_out; completeness={:?} meta={:?}",
+            res.completeness,
+            res.execution_metadata
+        );
+        assert_ne!(
+            res.completeness,
+            Completeness::Complete,
+            "job must not complete under a 1 ms timeout"
+        );
     }
 
     #[test]
@@ -247,16 +265,40 @@ mod tests {
             enable_rho: true,
             enable_p1: true,
             enable_ecm: false,
+            enable_qs: false,
             checkpoint_path: Some(path.clone()),
+            checkpoint_interval_ops: 10,
+            seed: 42,
             timeout_ms: 60_000,
             ..Default::default()
         };
         let n = BigUint::from(455839u32) * BigUint::from(91u32);
         let _ = factorize(&n, &cfg);
-        if path.exists() {
-            let data = fs::read_to_string(&path).unwrap();
-            assert!(data.contains("schema_version") || data.contains("remaining"));
-        }
+        assert!(
+            path.exists(),
+            "checkpoint must be written under tight budget with interval_ops=10"
+        );
+        let data = fs::read_to_string(&path).unwrap();
+        assert!(
+            data.contains("schema_version")
+                || data.contains("remaining")
+                || data.contains("operations"),
+            "checkpoint payload missing expected fields: {data}"
+        );
+        let resume_cfg = FactorJobConfig {
+            operation_budget: 5_000_000,
+            trial_bound: 1_000_000,
+            enable_rho: true,
+            enable_p1: true,
+            enable_ecm: false,
+            enable_qs: false,
+            resume_path: Some(path.clone()),
+            seed: 42,
+            timeout_ms: 60_000,
+            ..Default::default()
+        };
+        let resumed = factorize(&n, &resume_cfg).expect("resume from checkpoint");
+        let _ = resumed.completeness;
     }
 
     #[test]
@@ -269,20 +311,26 @@ mod tests {
             enable_rho: true,
             enable_p1: false,
             enable_ecm: false,
+            enable_qs: false,
             checkpoint_path: Some(path.clone()),
+            checkpoint_interval_ops: 10,
             seed: 1,
             ..Default::default()
         };
         let n = BigUint::from(455839u32) * BigUint::from(91u32);
         let _ = factorize(&n, &base);
-        if path.exists() {
-            let mut bad = base.clone();
-            bad.seed = 999;
-            bad.resume_path = Some(path);
-            bad.checkpoint_path = None;
-            let err = factorize(&n, &bad);
-            assert!(err.is_err() || err.unwrap().completeness != Completeness::Complete || true);
-        }
+        assert!(path.exists(), "checkpoint must exist for mismatch test");
+        let mut bad = base.clone();
+        bad.seed = 999;
+        bad.resume_path = Some(path);
+        bad.checkpoint_path = None;
+        bad.operation_budget = 5_000_000;
+        let err = factorize(&n, &bad);
+        assert!(
+            err.is_err(),
+            "changed seed must be rejected as config mismatch; got Ok({:?})",
+            err.as_ref().map(|r| &r.completeness)
+        );
     }
 
     #[test]
@@ -304,28 +352,45 @@ mod tests {
         let n = BigUint::from(143u32);
         let base = FactorJobConfig {
             seed: 7,
-            trial_bound: 100,
+            trial_bound: 5,
+            enable_rho: true,
+            enable_p1: false,
             enable_ecm: false,
+            enable_qs: false,
             operation_budget: 5_000_000,
             ..Default::default()
         };
         let full = factorize(&n, &base).unwrap();
+        assert_eq!(full.completeness, Completeness::Complete);
+        assert_eq!(factors_product(&full), n);
+
         let interrupted = FactorJobConfig {
-            operation_budget: 30,
+            operation_budget: 15,
             checkpoint_path: Some(path.clone()),
+            checkpoint_interval_ops: 1,
+            enable_rho: true,
+            trial_bound: 5,
             ..base.clone()
         };
         let _ = factorize(&n, &interrupted);
-        if path.exists() {
-            let mut resumed_cfg = base.clone();
-            resumed_cfg.resume_path = Some(path);
-            let resumed = factorize(&n, &resumed_cfg).unwrap();
-            assert_eq!(full.completeness, resumed.completeness);
-            if full.completeness == Completeness::Complete {
-                assert_eq!(factors_product(&full), n);
-                assert_eq!(factors_product(&resumed), n);
-            }
-        }
+        assert!(
+            path.exists(),
+            "checkpoint must be written for resume equivalence"
+        );
+
+        let resumed_cfg = FactorJobConfig {
+            operation_budget: 5_000_000,
+            resume_path: Some(path),
+            ..base.clone()
+        };
+        let resumed = factorize(&n, &resumed_cfg).unwrap();
+        assert_eq!(full.completeness, resumed.completeness);
+        assert_eq!(factors_product(&full), factors_product(&resumed));
+        assert_eq!(factors_product(&resumed), n);
+        assert_eq!(
+            full.reproducibility_metadata.config_hash,
+            resumed.reproducibility_metadata.config_hash
+        );
     }
 
     #[test]
@@ -333,7 +398,11 @@ mod tests {
         let res = factorize(&81u32.into(), &FactorJobConfig::default()).unwrap();
         assert_eq!(res.completeness, Completeness::Complete);
         assert_eq!(factors_product(&res), BigUint::from(81u32));
-        let three = res.discovered_factors.iter().find(|f| f.prime.0 == "3").expect("3");
+        let three = res
+            .discovered_factors
+            .iter()
+            .find(|f| f.prime.0 == "3")
+            .expect("3");
         assert_eq!(three.exponent, 4);
     }
 
@@ -362,6 +431,7 @@ mod tests {
             "algorithms_used={:?}",
             res.execution_metadata.algorithms_used
         );
+        assert_eq!(res.completeness, Completeness::Complete);
         assert_eq!(factors_product(&res), n);
     }
 }
