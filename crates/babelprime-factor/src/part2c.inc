@@ -23,6 +23,16 @@ mod tests {
         let res = factorize(&15u32.into(), &FactorJobConfig::default()).unwrap();
         assert_eq!(res.completeness, Completeness::Complete);
         assert_eq!(factors_product(&res), BigUint::from(15u32));
+        assert_eq!(res.discovered_factors.len(), 2);
+        let primes: Vec<_> = res
+            .discovered_factors
+            .iter()
+            .map(|f| (f.prime.0.as_str(), f.exponent))
+            .collect();
+        assert_eq!(primes, vec![("3", 1), ("5", 1)]);
+        assert_eq!(res.verification_status, VerificationStatus::Verified);
+        assert!(!res.reproducibility_metadata.config_hash.is_empty());
+        assert_eq!(res.reproducibility_metadata.seed, FactorJobConfig::default().seed);
     }
 
     #[test]
@@ -37,6 +47,14 @@ mod tests {
         let res = factorize(&143u32.into(), &FactorJobConfig::default()).unwrap();
         assert_eq!(res.completeness, Completeness::Complete);
         assert_eq!(factors_product(&res), BigUint::from(143u32));
+        assert_eq!(res.discovered_factors.len(), 2);
+        let primes: Vec<_> = res
+            .discovered_factors
+            .iter()
+            .map(|f| (f.prime.0.as_str(), f.exponent))
+            .collect();
+        assert_eq!(primes, vec![("11", 1), ("13", 1)]);
+        assert_eq!(res.verification_status, VerificationStatus::Verified);
     }
 
     #[test]
@@ -44,6 +62,15 @@ mod tests {
         let res = factorize(&360u32.into(), &FactorJobConfig::default()).unwrap();
         assert_eq!(res.completeness, Completeness::Complete);
         assert_eq!(factors_product(&res), BigUint::from(360u32));
+        // 360 = 2^3 * 3^2 * 5
+        let by_p: std::collections::BTreeMap<_, _> = res
+            .discovered_factors
+            .iter()
+            .map(|f| (f.prime.0.as_str(), f.exponent))
+            .collect();
+        assert_eq!(by_p.get("2"), Some(&3));
+        assert_eq!(by_p.get("3"), Some(&2));
+        assert_eq!(by_p.get("5"), Some(&1));
     }
 
     #[test]
@@ -71,6 +98,17 @@ mod tests {
         let b = factorize(&143u32.into(), &cfg).unwrap();
         assert_eq!(a.completeness, b.completeness);
         assert_eq!(factors_product(&a), factors_product(&b));
+        assert_eq!(a.discovered_factors.len(), b.discovered_factors.len());
+        for (fa, fb) in a.discovered_factors.iter().zip(b.discovered_factors.iter()) {
+            assert_eq!(fa.prime.0, fb.prime.0);
+            assert_eq!(fa.exponent, fb.exponent);
+        }
+        assert_eq!(
+            a.reproducibility_metadata.config_hash,
+            b.reproducibility_metadata.config_hash
+        );
+        assert_eq!(a.reproducibility_metadata.seed, 42);
+        assert_eq!(b.reproducibility_metadata.seed, 42);
     }
 
     #[test]
@@ -78,8 +116,10 @@ mod tests {
         let a = FactorJobConfig::default().config_hash();
         let b = FactorJobConfig::default().config_hash();
         assert_eq!(a, b);
-        let mut c = FactorJobConfig::default();
-        c.seed = 99;
+        let c = FactorJobConfig {
+            seed: 99,
+            ..Default::default()
+        };
         assert_ne!(a, c.config_hash());
     }
 
@@ -273,17 +313,27 @@ mod tests {
             ..Default::default()
         };
         let n = BigUint::from(455839u32) * BigUint::from(91u32);
-        let _ = factorize(&n, &cfg);
+        let partial = factorize(&n, &cfg).unwrap();
         assert!(
             path.exists(),
             "checkpoint must be written under tight budget with interval_ops=10"
         );
         let data = fs::read_to_string(&path).unwrap();
         assert!(
-            data.contains("schema_version")
-                || data.contains("remaining")
-                || data.contains("operations"),
-            "checkpoint payload missing expected fields: {data}"
+            data.contains("schema_version"),
+            "checkpoint missing schema_version: {data}"
+        );
+        assert!(
+            data.contains("config_hash") || data.contains("\"hash\""),
+            "checkpoint missing integrity hash field: {data}"
+        );
+        assert!(
+            data.contains("remaining"),
+            "checkpoint missing remaining: {data}"
+        );
+        assert!(
+            data.contains("operations") || data.contains("ops"),
+            "checkpoint missing operations counter: {data}"
         );
         let resume_cfg = FactorJobConfig {
             operation_budget: 5_000_000,
@@ -298,7 +348,27 @@ mod tests {
             ..Default::default()
         };
         let resumed = factorize(&n, &resume_cfg).expect("resume from checkpoint");
-        let _ = resumed.completeness;
+        assert_eq!(
+            resumed.reproducibility_metadata.config_hash,
+            cfg.config_hash()
+        );
+        assert_eq!(resumed.reproducibility_metadata.seed, 42);
+        let _ = partial.completeness;
+        let full = factorize(
+            &n,
+            &FactorJobConfig {
+                operation_budget: 5_000_000,
+                seed: 42,
+                enable_ecm: false,
+                enable_qs: false,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        if resumed.completeness == Completeness::Complete {
+            assert_eq!(factors_product(&resumed), n);
+            assert_eq!(factors_product(&full), n);
+        }
     }
 
     #[test]
