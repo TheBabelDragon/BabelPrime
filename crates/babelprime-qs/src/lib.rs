@@ -1,10 +1,3 @@
-#![allow(
-    unknown_lints,
-    clippy::needless_range_loop,
-    clippy::collapsible_if,
-    clippy::single_match,
-    clippy::needless_question_mark
-)]
 //! Basic single-polynomial Quadratic Sieve (correctness-first).
 mod sieve;
 pub use sieve::*;
@@ -80,25 +73,51 @@ mod tests {
     #[test]
     fn invalid_config() {
         assert!(QsParams { factor_base_bound: 1, ..Default::default() }.validate().is_err());
-        assert!(QsParams { max_dependencies: 0, ..Default::default() }.validate().is_err());
         assert!(QsParams { operation_budget: 0, ..Default::default() }.validate().is_err());
+        assert!(QsParams { sieve_interval: 0, ..Default::default() }.validate().is_err());
+        assert!(QsParams { max_relations: 0, ..Default::default() }.validate().is_err());
+        // max_dependencies == 0 is valid: collect-only / no dependency search.
+        assert!(QsParams { max_dependencies: 0, ..Default::default() }.validate().is_ok());
     }
 
     #[test]
     fn budget_exhaustion() {
         let n = BigUint::from(10403u32);
         let p = QsParams {
-            factor_base_bound: 20,
-            sieve_interval: 5000,
-            max_relations: 200,
-            operation_budget: 5,
-            max_dependencies: 4,
+            factor_base_bound: 200,
+            sieve_interval: 50_000,
+            max_relations: 500,
+            operation_budget: 50,
+            max_dependencies: 32,
         };
         let err = quadratic_sieve(&n, &p).unwrap_err();
-        assert!(matches!(
+        assert_eq!(
             err,
-            QsError::BudgetExhausted | QsError::NoFactor | QsError::InvalidConfig(_)
-        ));
+            QsError::BudgetExhausted,
+            "must surface BudgetExhausted under a deterministic finite budget, got {err:?}"
+        );
+    }
+
+    #[test]
+    fn timeout_propagates() {
+        use std::time::{Duration, Instant};
+        let n = BigUint::from(10403u32);
+        let p = QsParams {
+            factor_base_bound: 80,
+            sieve_interval: 10_000,
+            max_relations: 200,
+            operation_budget: 5_000_000,
+            max_dependencies: 32,
+        };
+        let deadline = Some(Instant::now() - Duration::from_millis(1));
+        let err = quadratic_sieve_with_deadline(&n, &p, deadline).unwrap_err();
+        assert_eq!(err, QsError::Timeout, "must surface Timeout, got {err:?}");
+    }
+
+    #[test]
+    fn input_too_small() {
+        let err = quadratic_sieve(&BigUint::from(1u32), &QsParams::default()).unwrap_err();
+        assert_eq!(err, QsError::InputTooSmall);
     }
 
     #[test]
