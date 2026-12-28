@@ -14,16 +14,26 @@ pub const QS_ALGORITHM_VERSION: &str = "0.1.0";
 pub enum QsError {
     #[error("invalid QS configuration: {0}")]
     InvalidConfig(String),
-    #[error("operation budget exhausted")]
-    BudgetExhausted,
-    #[error("QS timed out")]
-    Timeout,
-    #[error("no factor found")]
-    NoFactor,
+    #[error("operation budget exhausted after {0} operations")]
+    BudgetExhausted(u64),
+    #[error("QS timed out after {0} operations")]
+    Timeout(u64),
+    #[error("no factor found after {0} operations")]
+    NoFactor(u64),
     #[error("input too small for QS")]
     InputTooSmall,
     #[error("linear algebra: {0}")]
     LinAlg(String),
+}
+
+impl QsError {
+    /// Operations consumed before this error, if applicable.
+    pub fn operations(&self) -> u64 {
+        match self {
+            QsError::BudgetExhausted(ops) | QsError::Timeout(ops) | QsError::NoFactor(ops) => *ops,
+            _ => 0,
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -185,24 +195,39 @@ pub fn primes_upto(limit: u64) -> Vec<u64> {
     if limit < 2 {
         return vec![];
     }
-    let mut is_prime = vec![true; (limit + 1) as usize];
+    // Bound allocation: refuse pathological sizes that would OOM or overflow usize.
+    let len = match usize::try_from(limit.saturating_add(1)) {
+        Ok(n) if n <= 50_000_000 => n, // hard cap ~50M entries
+        _ => return vec![],
+    };
+    let mut is_prime = vec![true; len];
     is_prime[0] = false;
     is_prime[1] = false;
     let mut p = 2u64;
-    while p * p <= limit {
+    while p.saturating_mul(p) <= limit {
         if is_prime[p as usize] {
-            let mut m = p * p;
+            let mut m = p.saturating_mul(p);
             while m <= limit {
                 is_prime[m as usize] = false;
-                m += p;
+                m = m.saturating_add(p);
             }
         }
-        p += 1;
+        p = p.saturating_add(1);
+        if p as usize >= len {
+            break;
+        }
     }
-    (2..=limit).filter(|&i| is_prime[i as usize]).collect()
+    (2..=limit).filter(|&i| (i as usize) < len && is_prime[i as usize]).collect()
 }
 
 pub fn build_factor_base(n: &BigUint, bound: u64) -> Result<Vec<FactorBasePrime>, QsError> {
+    // Bound factor-base construction before allocating the sieve state.
+    const MAX_FB_BOUND: u64 = 1_000_000;
+    if bound > MAX_FB_BOUND {
+        return Err(QsError::InvalidConfig(format!(
+            "factor_base_bound {bound} exceeds hard limit {MAX_FB_BOUND}"
+        )));
+    }
     let primes = primes_upto(bound);
     let mut fb = Vec::new();
     fb.push(FactorBasePrime { p: 2, root1: 0, root2: 0, log_score: 1.0 });
@@ -223,9 +248,24 @@ pub fn exact_smooth(
     ops: &mut u64,
     budget: u64,
 ) -> Result<Option<Vec<u8>>, QsError> {
-    *ops += 1;
+    exact_smooth_with_deadline(q, fb, ops, budget, None)
+}
+
+pub fn exact_smooth_with_deadline(
+    q: &BigInt,
+    fb: &[FactorBasePrime],
+    ops: &mut u64,
+    budget: u64,
+    deadline: Option<Instant>,
+) -> Result<Option<Vec<u8>>, QsError> {
+    *ops = ops.saturating_add(1);
     if *ops > budget {
-        return Err(QsError::BudgetExhausted);
+        return Err(QsError::BudgetExhausted(*ops));
+    }
+    if let Some(d) = deadline {
+        if Instant::now() >= d {
+            return Err(QsError::Timeout(*ops));
+        }
     }
     let neg = q.sign() == Sign::Minus;
     let mut v = if neg { (-q).to_biguint().unwrap() } else { q.to_biguint().unwrap() };
@@ -241,9 +281,14 @@ pub fn exact_smooth(
         while &v % &pb == BigUint::zero() {
             v /= &pb;
             exp[i + 1] ^= 1;
-            *ops += 1;
+            *ops = ops.saturating_add(1);
             if *ops > budget {
-                return Err(QsError::BudgetExhausted);
+                return Err(QsError::BudgetExhausted(*ops));
+            }
+            if let Some(d) = deadline {
+                if Instant::now() >= d {
+                    return Err(QsError::Timeout(*ops));
+                }
             }
         }
     }
@@ -275,7 +320,7 @@ pub fn quadratic_sieve_with_deadline(
     params.validate()?;
     if let Some(d) = deadline {
         if Instant::now() >= d {
-            return Err(QsError::Timeout);
+            return Err(QsError::Timeout(0));
         }
     }
     if n <= &BigUint::one() {
@@ -296,7 +341,7 @@ pub fn quadratic_sieve_with_deadline(
     let mut ops = 0u64;
     let mut relations: Vec<(BigInt, Vec<u8>)> = Vec::new();
     let mut seen_x: BTreeSet<String> = BTreeSet::new();
-    let half = params.sieve_interval as i64;
+    let half = i64::try_from(params.sieve_interval.min(i64::MAX as u64)).unwrap_or(i64::MAX);
     let mut offset_blocks = 0i64;
     while relations.len() < params.max_relations
         && relations.len() < ncols + params.max_dependencies
@@ -309,7 +354,7 @@ pub fn quadratic_sieve_with_deadline(
             }
             if let Some(d) = deadline {
                 if Instant::now() >= d {
-                    return Err(QsError::Timeout);
+                    return Err(QsError::Timeout(ops));
                 }
             }
             let x_signed = base_off + dx;
@@ -329,7 +374,9 @@ pub fn quadratic_sieve_with_deadline(
             }
             let x2 = BigInt::from(x.clone()) * BigInt::from(x.clone());
             let q = x2 - BigInt::from(n.clone());
-            if let Some(exp) = exact_smooth(&q, &fb, &mut ops, params.operation_budget)? {
+            if let Some(exp) =
+                exact_smooth_with_deadline(&q, &fb, &mut ops, params.operation_budget, deadline)?
+            {
                 relations.push((BigInt::from(x), exp));
                 if relations.len() >= params.max_relations {
                     break;
@@ -346,12 +393,12 @@ pub fn quadratic_sieve_with_deadline(
     }
     if relations.len() < ncols {
         if ops > params.operation_budget {
-            return Err(QsError::BudgetExhausted);
+            return Err(QsError::BudgetExhausted(ops));
         }
-        return Err(QsError::NoFactor);
+        return Err(QsError::NoFactor(ops));
     }
     if params.max_dependencies == 0 {
-        return Err(QsError::NoFactor);
+        return Err(QsError::NoFactor(ops));
     }
     let mut matrix = Gf2Matrix::new(ncols).map_err(|e| QsError::LinAlg(e.to_string()))?;
     for (_x, exp) in &relations {
@@ -395,8 +442,8 @@ pub fn quadratic_sieve_with_deadline(
         }
     }
     if ops > params.operation_budget {
-        Err(QsError::BudgetExhausted)
+        Err(QsError::BudgetExhausted(ops))
     } else {
-        Err(QsError::NoFactor)
+        Err(QsError::NoFactor(ops))
     }
 }
