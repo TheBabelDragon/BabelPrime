@@ -30,7 +30,10 @@ impl BitRow {
             return Err(LinAlgError::ColumnLimit);
         }
         let nwords = ncols.div_ceil(64);
-        Ok(Self { words: vec![0u64; nwords], ncols })
+        Ok(Self {
+            words: vec![0u64; nwords],
+            ncols,
+        })
     }
 
     pub fn ncols(&self) -> usize {
@@ -83,7 +86,10 @@ impl Gf2Matrix {
         if ncols > MAX_COLUMNS {
             return Err(LinAlgError::ColumnLimit);
         }
-        Ok(Self { rows: Vec::new(), ncols })
+        Ok(Self {
+            rows: Vec::new(),
+            ncols,
+        })
     }
 
     pub fn ncols(&self) -> usize {
@@ -109,8 +115,8 @@ impl Gf2Matrix {
         self.rows.get(i).ok_or(LinAlgError::RowOutOfBounds)
     }
 
-    #[allow(clippy::needless_range_loop)]
     pub fn find_dependencies(&self, max_deps: usize) -> Result<Vec<Vec<usize>>, LinAlgError> {
+        // Explicit contract: zero dependency limit or empty matrix yields no deps.
         if max_deps == 0 || self.rows.is_empty() {
             return Ok(Vec::new());
         }
@@ -121,10 +127,10 @@ impl Gf2Matrix {
             return Err(LinAlgError::ColumnLimit);
         }
         let mut work: Vec<BitRow> = Vec::with_capacity(n);
-        for i in 0..n {
+        for (i, src) in self.rows.iter().enumerate() {
             let mut r = BitRow::zeros(aug_cols)?;
             for c in 0..m {
-                if self.rows[i].get(c) {
+                if src.get(c) {
                     r.set(c);
                 }
             }
@@ -132,10 +138,10 @@ impl Gf2Matrix {
             work.push(r);
         }
 
-        let mut pivot_row_for_col = vec![None; m];
+        let mut pivot_row_for_col: Vec<Option<usize>> = vec![None; m];
         let mut row_used = vec![false; n];
 
-        for col in 0..m {
+        for (col, pivot_slot) in pivot_row_for_col.iter_mut().enumerate().take(m) {
             let mut piv = None;
             for (r, used) in row_used.iter().enumerate() {
                 if !*used && work[r].get(col) {
@@ -147,18 +153,18 @@ impl Gf2Matrix {
                 continue;
             };
             row_used[pr] = true;
-            pivot_row_for_col[col] = Some(pr);
-            for r in 0..n {
-                if r != pr && work[r].get(col) {
-                    let piv_row = work[pr].clone();
-                    work[r].xor_with(&piv_row);
+            *pivot_slot = Some(pr);
+            let piv_row = work[pr].clone();
+            for (r, row) in work.iter_mut().enumerate() {
+                if r != pr && row.get(col) {
+                    row.xor_with(&piv_row);
                 }
             }
         }
 
         let mut deps = Vec::new();
-        for r in 0..n {
-            if row_used[r] {
+        for (r, used) in row_used.iter().enumerate() {
+            if *used {
                 continue;
             }
             let mut left_zero = true;
@@ -192,6 +198,17 @@ impl Gf2Matrix {
 mod tests {
     use super::*;
 
+    fn assert_deps_valid(m: &Gf2Matrix, deps: &[Vec<usize>]) {
+        for d in deps {
+            assert!(!d.is_empty(), "empty dependency set");
+            let mut acc = BitRow::zeros(m.ncols()).unwrap();
+            for &i in d {
+                acc.xor_with(m.row(i).unwrap());
+            }
+            assert!(acc.is_zero(), "dependency {d:?} does not XOR to zero over original rows");
+        }
+    }
+
     #[test]
     fn simple_dependency() {
         let mut m = Gf2Matrix::new(3).unwrap();
@@ -203,13 +220,7 @@ mod tests {
         m.push_row(r1).unwrap();
         let deps = m.find_dependencies(4).unwrap();
         assert!(!deps.is_empty());
-        for d in &deps {
-            let mut acc = BitRow::zeros(3).unwrap();
-            for &i in d {
-                acc.xor_with(m.row(i).unwrap());
-            }
-            assert!(acc.is_zero());
-        }
+        assert_deps_valid(&m, &deps);
     }
 
     #[test]
@@ -223,5 +234,96 @@ mod tests {
         m.push_row(r1).unwrap();
         let deps = m.find_dependencies(4).unwrap();
         assert!(deps.is_empty());
+    }
+
+    #[test]
+    fn max_deps_zero_returns_empty() {
+        let mut m = Gf2Matrix::new(2).unwrap();
+        let mut r0 = BitRow::zeros(2).unwrap();
+        r0.set(0);
+        let r1 = r0.clone();
+        m.push_row(r0).unwrap();
+        m.push_row(r1).unwrap();
+        let deps = m.find_dependencies(0).unwrap();
+        assert!(deps.is_empty());
+    }
+
+    #[test]
+    fn empty_matrix_returns_empty() {
+        let m = Gf2Matrix::new(3).unwrap();
+        assert_eq!(m.nrows(), 0);
+        let deps = m.find_dependencies(4).unwrap();
+        assert!(deps.is_empty());
+    }
+
+    #[test]
+    fn dimension_mismatch_on_push() {
+        let mut m = Gf2Matrix::new(3).unwrap();
+        let row = BitRow::zeros(2).unwrap();
+        assert_eq!(m.push_row(row), Err(LinAlgError::DimensionMismatch));
+    }
+
+    #[test]
+    fn column_limit_on_new() {
+        assert!(matches!(Gf2Matrix::new(MAX_COLUMNS + 1), Err(LinAlgError::ColumnLimit)));
+        assert_eq!(BitRow::zeros(MAX_COLUMNS + 1), Err(LinAlgError::ColumnLimit));
+    }
+
+    #[test]
+    fn row_out_of_bounds() {
+        let m = Gf2Matrix::new(2).unwrap();
+        assert_eq!(m.row(0), Err(LinAlgError::RowOutOfBounds));
+    }
+
+    #[test]
+    fn duplicate_rows_yield_dependency() {
+        let mut m = Gf2Matrix::new(4).unwrap();
+        let mut r = BitRow::zeros(4).unwrap();
+        r.set(1);
+        r.set(3);
+        m.push_row(r.clone()).unwrap();
+        m.push_row(r).unwrap();
+        let deps = m.find_dependencies(8).unwrap();
+        assert!(!deps.is_empty());
+        assert_deps_valid(&m, &deps);
+    }
+
+    #[test]
+    fn rank_deficient_three_rows() {
+        // r2 = r0 XOR r1
+        let mut m = Gf2Matrix::new(3).unwrap();
+        let mut r0 = BitRow::zeros(3).unwrap();
+        r0.set(0);
+        r0.set(1);
+        let mut r1 = BitRow::zeros(3).unwrap();
+        r1.set(1);
+        r1.set(2);
+        let mut r2 = BitRow::zeros(3).unwrap();
+        r2.xor_with(&r0);
+        r2.xor_with(&r1);
+        m.push_row(r0).unwrap();
+        m.push_row(r1).unwrap();
+        m.push_row(r2).unwrap();
+        let deps = m.find_dependencies(8).unwrap();
+        assert!(!deps.is_empty());
+        assert_deps_valid(&m, &deps);
+    }
+
+    #[test]
+    fn dependent_rows_verified() {
+        let mut m = Gf2Matrix::new(3).unwrap();
+        let mut a = BitRow::zeros(3).unwrap();
+        a.set(0);
+        let mut b = BitRow::zeros(3).unwrap();
+        b.set(1);
+        let mut c = BitRow::zeros(3).unwrap();
+        c.set(0);
+        c.set(1);
+        m.push_row(a).unwrap();
+        m.push_row(b).unwrap();
+        m.push_row(c).unwrap();
+        let deps = m.find_dependencies(4).unwrap();
+        assert!(!deps.is_empty());
+        assert_deps_valid(&m, &deps);
     }
 }
