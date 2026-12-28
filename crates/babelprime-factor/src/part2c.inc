@@ -182,3 +182,7 @@ mod tests {
         };
         assert_ne!(a.config_hash(), c.config_hash());
     }
+
+include!("part2c_rest_a.inc");
+include!("part2c_rest_b.inc");
+}
