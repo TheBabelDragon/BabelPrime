@@ -1,0 +1,13 @@
+[package]
+name = "babel22"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+description = "Babel22 / Ultimate Angelic Cipher engine — independent base-22 codec, angelic pairs, gematria, and analysis"
+repository = "https://github.com/TheBabelDragon/BabelPrime"
+authors = ["TheBabelDragon"]
+
+[dependencies]
+thiserror = { workspace = true }
+
+[dev-dependencies]

@@ -13,6 +13,7 @@ members = [
     "crates/babelprime-truncatable",
     "crates/babelprime-core",
     "crates/babelprime-api",
+    "crates/babel22",
 ]
 default-members = ["crates/babelprime-core", "crates/babelprime-api"]
 
