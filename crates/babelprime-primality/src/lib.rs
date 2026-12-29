@@ -37,7 +37,7 @@ pub enum PrimalityError {
     ZeroRounds,
 }
 
-/// Primes used for trial screening. Includes 251 so that 251² = 63001 is
+/// Primes used for trial screening. Includes 251 so that 251\u00b2 = 63001 is
 /// correctly identified as composite during screening.
 const SMALL_PRIMES: &[u64] = &[
     2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79, 83, 89, 97,
@@ -46,19 +46,19 @@ const SMALL_PRIMES: &[u64] = &[
 ];
 
 /// Largest prime in SMALL_PRIMES. ProvenPrime via trial is only claimed when
-/// sqrt(n) <= this bound (i.e. n <= LAST_SMALL_PRIME²).
+/// sqrt(n) <= this bound (i.e. n <= LAST_SMALL_PRIME\u00b2).
 const LAST_SMALL_PRIME: u64 = 251;
 
 /// Outcome of the Lucas-number modular residue filter for odd candidates.
 ///
-/// A **pass** (`Inconclusive`) means only that `L(n) ≡ 1 (mod n)` held. It is
+/// A **pass** (`Inconclusive`) means only that `L(n) \u2261 1 (mod n)` held. It is
 /// never treated as primality evidence. A **fail** means the candidate is
 /// composite under exact modular Lucas arithmetic.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LucasResidueResult {
-    /// L(n) mod n ≠ 1 for odd n ≥ 3 → composite.
+    /// L(n) mod n \u2260 1 for odd n \u2265 3 \u2192 composite.
     RejectedComposite,
-    /// L(n) ≡ 1 (mod n); inconclusive — not a primality certificate.
+    /// L(n) \u2261 1 (mod n); inconclusive \u2014 not a primality certificate.
     Inconclusive,
     /// Even n or n < 3: filter not applied.
     NotApplicable,
@@ -66,9 +66,9 @@ pub enum LucasResidueResult {
 
 /// Exact Lucas numbers L_0 = 2, L_1 = 1, L_k = L_{k-1} + L_{k-2}, reduced mod `m`.
 ///
-/// Uses doubling identities (no floating-point φ^n):
-/// - L(2k) = L(k)² − 2(−1)^k
-/// - L(2k+1) = L(k)·L(k+1) − (−1)^k
+/// Uses doubling identities (no floating-point \u03c6^n):
+/// - L(2k) = L(k)\u00b2 \u2212 2(\u22121)^k
+/// - L(2k+1) = L(k)\u00b7L(k+1) \u2212 (\u22121)^k
 pub fn lucas_l_mod(n: &BigUint, m: &BigUint) -> BigUint {
     if m.is_one() {
         return BigUint::zero();
@@ -93,17 +93,10 @@ pub fn lucas_l_mod(n: &BigUint, m: &BigUint) -> BigUint {
         }
         let two = BigUint::from(2u32);
         let lk_sq = (&lk * &lk) % m;
-        let l2k = if k_is_odd {
-            (&lk_sq + &two) % m
-        } else {
-            (&lk_sq + m - (&two % m)) % m
-        };
+        let l2k = if k_is_odd { (&lk_sq + &two) % m } else { (&lk_sq + m - (&two % m)) % m };
         let prod = (&lk * &lk1) % m;
-        let l2k1 = if k_is_odd {
-            (&prod + BigUint::one()) % m
-        } else {
-            (&prod + m - BigUint::one()) % m
-        };
+        let l2k1 =
+            if k_is_odd { (&prod + BigUint::one()) % m } else { (&prod + m - BigUint::one()) % m };
         if n.bit(i) {
             let l2k2 = (&l2k1 + &l2k) % m;
             lk = l2k1;
@@ -118,7 +111,7 @@ pub fn lucas_l_mod(n: &BigUint, m: &BigUint) -> BigUint {
     lk
 }
 
-/// Lucas residue filter: for odd n ≥ 3, reject when `L(n) ≢ 1 (mod n)`.
+/// Lucas residue filter: for odd n \u2265 3, reject when `L(n) \u2262 1 (mod n)`.
 ///
 /// A pass is **strictly inconclusive** and must not be recorded as primality.
 pub fn lucas_residue_filter(n: &BigUint) -> LucasResidueResult {
@@ -206,10 +199,7 @@ pub fn miller_rabin(
     }
 
     Ok(ev(
-        PrimalityStatus::ProbablePrime {
-            rounds,
-            error_bound_bits: rounds.saturating_mul(2),
-        },
+        PrimalityStatus::ProbablePrime { rounds, error_bound_bits: rounds.saturating_mul(2) },
         "miller_rabin",
         witnesses,
         None,
@@ -222,12 +212,7 @@ fn ev(
     w: Vec<String>,
     bound: Option<u64>,
 ) -> PrimalityEvidence {
-    PrimalityEvidence {
-        status,
-        algorithm: algo.into(),
-        witnesses: w,
-        deterministic_bound: bound,
-    }
+    PrimalityEvidence { status, algorithm: algo.into(), witnesses: w, deterministic_bound: bound }
 }
 
 fn write_odd(n: &BigUint) -> (BigUint, u32) {
@@ -363,14 +348,8 @@ mod tests {
 
     #[test]
     fn lucas_residue_not_applicable_even() {
-        assert_eq!(
-            lucas_residue_filter(&BigUint::from(10u32)),
-            LucasResidueResult::NotApplicable
-        );
-        assert_eq!(
-            lucas_residue_filter(&BigUint::from(2u32)),
-            LucasResidueResult::NotApplicable
-        );
+        assert_eq!(lucas_residue_filter(&BigUint::from(10u32)), LucasResidueResult::NotApplicable);
+        assert_eq!(lucas_residue_filter(&BigUint::from(2u32)), LucasResidueResult::NotApplicable);
     }
 
     #[test]
