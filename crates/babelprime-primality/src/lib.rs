@@ -159,7 +159,6 @@ pub fn miller_rabin(
         }
     }
 
-    // ProvenPrime only when trial covered up to sqrt(n).
     if sqrt_n <= last {
         return Ok(ev(
             PrimalityStatus::ProvenPrime,
@@ -169,16 +168,9 @@ pub fn miller_rabin(
         ));
     }
 
-    // Lucas residue filter (exact modular arithmetic). Rejection proves
-    // compositeness; a pass is inconclusive only.
     match lucas_residue_filter(n) {
         LucasResidueResult::RejectedComposite => {
-            return Ok(ev(
-                PrimalityStatus::Composite,
-                "lucas_residue",
-                vec![],
-                None,
-            ));
+            return Ok(ev(PrimalityStatus::Composite, "lucas_residue", vec![], None));
         }
         LucasResidueResult::Inconclusive | LucasResidueResult::NotApplicable => {}
     }
@@ -187,49 +179,28 @@ pub fn miller_rabin(
         return Err(PrimalityError::ZeroRounds);
     }
 
-    let n_minus_1 = n - BigUint::one();
-    let mut d = n_minus_1.clone();
-    let mut s = 0u32;
-    while !d.bit(0) {
-        d >>= 1;
-        s += 1;
-    }
-
+    let (d, s) = write_odd(n);
     let mut rng = ChaCha20Rng::seed_from_u64(seed);
     let mut witnesses = Vec::new();
+
     for _ in 0..rounds {
-        let a = loop {
-            let bits = n.bits().max(2);
-            let mut bytes = vec![0u8; ((bits + 7) / 8) as usize];
-            rng.fill(&mut bytes[..]);
-            let cand = BigUint::from_bytes_be(&bytes) % (n - BigUint::from(3u32)) + BigUint::from(2u32);
-            if cand > BigUint::one() && &cand < n {
-                break cand;
-            }
-        };
-        witnesses.push(a.to_string());
-        let mut x = mod_pow(&a, &d, n);
-        if x == BigUint::one() || x == n_minus_1 {
-            continue;
+        let a = random_base(&mut rng, n);
+        if !strong_liar(n, &a, &d, s)? {
+            return Ok(ev(
+                PrimalityStatus::Composite,
+                "miller_rabin",
+                vec![a.to_str_radix(10)],
+                None,
+            ));
         }
-        let mut composite = true;
-        for _ in 1..s {
-            x = (&x * &x) % n;
-            if x == n_minus_1 {
-                composite = false;
-                break;
-            }
-            if x == BigUint::one() {
-                break;
-            }
-        }
-        if composite {
-            return Ok(ev(PrimalityStatus::Composite, "miller_rabin", witnesses, None));
-        }
+        witnesses.push(a.to_str_radix(10));
     }
 
     Ok(ev(
-        PrimalityStatus::ProbablePrime { rounds, error_bound_bits: rounds.saturating_mul(2) },
+        PrimalityStatus::ProbablePrime {
+            rounds,
+            error_bound_bits: rounds.saturating_mul(2),
+        },
         "miller_rabin",
         witnesses,
         None,
@@ -238,16 +209,56 @@ pub fn miller_rabin(
 
 fn ev(
     status: PrimalityStatus,
-    algorithm: &str,
-    witnesses: Vec<String>,
-    deterministic_bound: Option<u64>,
+    algo: &str,
+    w: Vec<String>,
+    bound: Option<u64>,
 ) -> PrimalityEvidence {
     PrimalityEvidence {
         status,
-        algorithm: algorithm.into(),
-        witnesses,
-        deterministic_bound,
+        algorithm: algo.into(),
+        witnesses: w,
+        deterministic_bound: bound,
     }
+}
+
+fn write_odd(n: &BigUint) -> (BigUint, u32) {
+    let mut d = n - BigUint::one();
+    let mut s = 0u32;
+    while !d.bit(0) {
+        d >>= 1;
+        s += 1;
+    }
+    (d, s)
+}
+
+fn random_base<R: Rng>(rng: &mut R, n: &BigUint) -> BigUint {
+    loop {
+        let bits = n.bits().max(2);
+        let mut bytes = vec![0u8; ((bits + 7) / 8) as usize];
+        rng.fill(&mut bytes[..]);
+        let cand = BigUint::from_bytes_be(&bytes) % (n - BigUint::from(3u32)) + BigUint::from(2u32);
+        if cand > BigUint::one() && &cand < n {
+            return cand;
+        }
+    }
+}
+
+fn strong_liar(n: &BigUint, a: &BigUint, d: &BigUint, s: u32) -> Result<bool, PrimalityError> {
+    let n_minus_1 = n - BigUint::one();
+    let mut x = mod_pow(a, d, n)?;
+    if x == BigUint::one() || x == n_minus_1 {
+        return Ok(true);
+    }
+    for _ in 1..s {
+        x = mod_pow(&x, &BigUint::from(2u32), n)?;
+        if x == n_minus_1 {
+            return Ok(true);
+        }
+        if x == BigUint::one() {
+            return Ok(false);
+        }
+    }
+    Ok(false)
 }
 
 pub fn is_probable_prime(n: &BigUint, rounds: u32, seed: u64) -> Result<bool, PrimalityError> {
