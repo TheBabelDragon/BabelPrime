@@ -125,19 +125,14 @@ fn ev(
     w: Vec<String>,
     bound: Option<u64>,
 ) -> PrimalityEvidence {
-    PrimalityEvidence {
-        status,
-        algorithm: algo.into(),
-        witnesses: w,
-        deterministic_bound: bound,
-    }
+    PrimalityEvidence { status, algorithm: algo.into(), witnesses: w, deterministic_bound: bound }
 }
 
 fn write_odd(n: &BigUint) -> (BigUint, u32) {
     let mut d = n - BigUint::one();
     let mut s = 0u32;
     while !d.bit(0) {
-        d >>= 1;
+        d >>= 1u32;
         s += 1;
     }
     (d, s)
@@ -147,11 +142,11 @@ fn random_base<R: Rng>(rng: &mut R, n: &BigUint) -> BigUint {
     // Uniform in [2, n-2]
     let range = n - BigUint::from(3u32);
     loop {
-        let mut bytes = vec![0u8; ((range.bits() as usize) / 8) + 2];
+        let mut bytes = vec![0u8; (range.bits() as usize / 8) + 2];
         rng.fill_bytes(&mut bytes);
-        let cand = BigUint::from_bytes_be(&bytes) % &range + BigUint::from(2u32);
-        if &cand < n {
-            return cand;
+        let c = BigUint::from_bytes_be(&bytes) % &range + BigUint::from(2u32);
+        if c < n.clone() - BigUint::one() {
+            return c;
         }
     }
 }
