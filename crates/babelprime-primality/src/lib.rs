@@ -71,24 +71,14 @@ pub fn miller_rabin(
         let pb = BigUint::from(p);
         // Fully screened: every prime <= sqrt(n) was tested.
         if pb > sqrt_n {
-            return Ok(ev(
-                PrimalityStatus::ProvenPrime,
-                "trial_division",
-                vec![],
-                Some(LAST_SMALL_PRIME),
-            ));
+            return Ok(ev(PrimalityStatus::ProvenPrime, "trial_division", vec![], Some(p)));
         }
         if n % &pb == BigUint::zero() {
-            return Ok(ev(
-                PrimalityStatus::Composite,
-                "trial_division",
-                vec![p.to_string()],
-                None,
-            ));
+            return Ok(ev(PrimalityStatus::Composite, "trial_division", vec![p.to_string()], None));
         }
     }
 
-    // If sqrt(n) <= last small prime, the loop above covered the full range.
+    // If sqrt(n) <= LAST_SMALL_PRIME, screening was complete → proven prime.
     if sqrt_n <= last {
         return Ok(ev(
             PrimalityStatus::ProvenPrime,
@@ -98,6 +88,7 @@ pub fn miller_rabin(
         ));
     }
 
+    // Beyond deterministic screening bound: Miller–Rabin required.
     if rounds == 0 {
         return Err(PrimalityError::ZeroRounds);
     }
@@ -119,11 +110,9 @@ pub fn miller_rabin(
         witnesses.push(a.to_str_radix(10));
     }
 
+    // Conservative error bound: ~4^{-rounds} under random bases.
     Ok(ev(
-        PrimalityStatus::ProbablePrime {
-            rounds,
-            error_bound_bits: rounds.saturating_mul(2),
-        },
+        PrimalityStatus::ProbablePrime { rounds, error_bound_bits: rounds.saturating_mul(2) },
         "miller_rabin",
         witnesses,
         None,
@@ -155,13 +144,14 @@ fn write_odd(n: &BigUint) -> (BigUint, u32) {
 }
 
 fn random_base<R: Rng>(rng: &mut R, n: &BigUint) -> BigUint {
+    // Uniform in [2, n-2]
     let range = n - BigUint::from(3u32);
     loop {
-        let mut bytes = vec![0u8; (range.bits() as usize / 8) + 2];
+        let mut bytes = vec![0u8; ((range.bits() as usize) / 8) + 2];
         rng.fill_bytes(&mut bytes);
-        let c = BigUint::from_bytes_be(&bytes) % &range + BigUint::from(2u32);
-        if c < n.clone() - BigUint::one() {
-            return c;
+        let cand = BigUint::from_bytes_be(&bytes) % &range + BigUint::from(2u32);
+        if &cand < n {
+            return cand;
         }
     }
 }
@@ -185,7 +175,10 @@ fn strong_liar(n: &BigUint, a: &BigUint, d: &BigUint, s: u32) -> Result<bool, Pr
 
 pub fn is_probable_prime(n: &BigUint, rounds: u32, seed: u64) -> Result<bool, PrimalityError> {
     let e = miller_rabin(n, rounds, seed)?;
-    Ok(matches!(e.status, PrimalityStatus::ProvenPrime | PrimalityStatus::ProbablePrime { .. }))
+    Ok(matches!(
+        e.status,
+        PrimalityStatus::ProvenPrime | PrimalityStatus::ProbablePrime { .. }
+    ))
 }
 
 pub fn test_primality_str(
