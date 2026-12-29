@@ -106,13 +106,9 @@ impl JobQueue {
                 ));
             }
         }
-        if !rec.spec.schema_version.is_empty()
-            && !rec.spec.schema_version.starts_with("runtime-0.")
+        if !rec.spec.schema_version.is_empty() && !rec.spec.schema_version.starts_with("runtime-0.")
         {
-            return Err(format!(
-                "unsupported spec.schema_version {:?}",
-                rec.spec.schema_version
-            ));
+            return Err(format!("unsupported spec.schema_version {:?}", rec.spec.schema_version));
         }
         Ok(())
     }
@@ -121,10 +117,7 @@ impl JobQueue {
             .file_name()
             .map(|s| s.to_string_lossy().into_owned())
             .unwrap_or_else(|| "unknown.json".into());
-        let dest = self
-            .cfg
-            .quarantine_dir()
-            .join(format!("{}-{name}", now_ms()));
+        let dest = self.cfg.quarantine_dir().join(format!("{}-{name}", now_ms()));
         let _ = fs::rename(path, &dest);
         Err(RuntimeError::MalformedRecord(format!(
             "{}: {reason} (quarantined to {})",
@@ -253,13 +246,17 @@ impl JobQueue {
                 f.sync_all()?;
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                if let Some(existing) = self.read_lease(&rec.id)? {
-                    if !existing.is_expired(now, self.cfg.lease_timeout_ms) {
+                match self.read_lease(&rec.id)? {
+                    Some(existing) if !existing.is_expired(now_ms(), self.cfg.lease_timeout_ms) => {
                         return Ok(None);
                     }
-                    self.write_lease(&rec.id, &lease)?;
-                } else {
-                    self.write_lease(&rec.id, &lease)?;
+                    _ => {
+                        self.write_lease(&rec.id, &lease)?;
+                    }
+                }
+                match self.read_lease(&rec.id)? {
+                    Some(got) if got.worker_id == worker_id && got.lease_token == token => {}
+                    _ => return Ok(None),
                 }
             }
             Err(e) => return Err(e.into()),
@@ -276,20 +273,33 @@ impl JobQueue {
         fresh.lease_token = Some(token);
         fresh.updated_at_unix_ms = now;
         self.write_record_atomic(&fresh)?;
-        self.emit(
-            &fresh,
-            JobEventKind::Claimed {
-                worker_id: worker_id.to_string(),
-            },
-        )?;
-        self.emit(
-            &fresh,
-            JobEventKind::StateChanged {
-                from,
-                to: "running".into(),
-            },
-        )?;
+        self.emit(&fresh, JobEventKind::Claimed { worker_id: worker_id.to_string() })?;
+        self.emit(&fresh, JobEventKind::StateChanged { from, to: "running".into() })?;
         Ok(Some(fresh))
+    }
+    /// Fail-closed ownership: worker_id and lease_token must both be non-empty
+    /// and match the on-disk lease. A missing lease is not ownership.
+    pub fn require_own_lease(
+        &self,
+        id: &JobId,
+        worker_id: &str,
+        lease_token: &str,
+    ) -> Result<WorkerLease, RuntimeError> {
+        if worker_id.is_empty() || lease_token.is_empty() {
+            return Err(RuntimeError::LeaseMismatch(
+                "worker_id and lease_token are required".into(),
+            ));
+        }
+        let Some(lease) = self.read_lease(id)? else {
+            return Err(RuntimeError::LeaseMismatch("no lease present".into()));
+        };
+        if lease.worker_id != worker_id || lease.lease_token != lease_token {
+            return Err(RuntimeError::LeaseMismatch(format!(
+                "expected {}/{}, got {}/{}",
+                lease.worker_id, lease.lease_token, worker_id, lease_token
+            )));
+        }
+        Ok(lease)
     }
     pub fn release_lock_if_owner(
         &self,
@@ -300,8 +310,10 @@ impl JobQueue {
         match self.read_lease(id)? {
             None => Ok(true),
             Some(lease) => {
-                let owns = lease.worker_id == worker_id
-                    && (lease_token.is_empty() || lease.lease_token == lease_token);
+                let owns = !worker_id.is_empty()
+                    && !lease_token.is_empty()
+                    && lease.worker_id == worker_id
+                    && lease.lease_token == lease_token;
                 let stale = lease.is_expired(now_ms(), self.cfg.lease_timeout_ms);
                 if owns || stale {
                     let _ = fs::remove_file(self.lock_path(id));
@@ -321,17 +333,25 @@ impl JobQueue {
     }
     pub fn recover_stale_claims(&self) -> Result<usize, RuntimeError> {
         let mut n = 0;
-        let now = now_ms();
         let timeout = self.cfg.lease_timeout_ms;
         for rec in self.list()? {
             if rec.state != JobState::Running {
                 continue;
             }
+            let now = now_ms();
             let abandoned = match self.read_lease(&rec.id)? {
                 None => true,
                 Some(lease) => lease.is_expired(now, timeout),
             };
-            if abandoned {
+            if !abandoned {
+                continue;
+            }
+            let now2 = now_ms();
+            let still = match self.read_lease(&rec.id)? {
+                None => true,
+                Some(lease) => lease.is_expired(now2, timeout),
+            };
+            if still {
                 self.mark_interrupted(&rec.id, "stale claim: lease expired or lock missing")?;
                 n += 1;
             }
@@ -356,13 +376,7 @@ impl JobQueue {
             }
         }
         self.emit(&rec, JobEventKind::Cancelled)?;
-        self.emit(
-            &rec,
-            JobEventKind::StateChanged {
-                from,
-                to: "cancelled".into(),
-            },
-        )?;
+        self.emit(&rec, JobEventKind::StateChanged { from, to: "cancelled".into() })?;
         Ok(rec)
     }
     pub fn commit_if_running(
@@ -381,15 +395,7 @@ impl JobQueue {
                 fresh.state
             )));
         }
-        if !lease_token.is_empty() {
-            if let Some(lease) = self.read_lease(&job.id)? {
-                if lease.worker_id != worker_id || lease.lease_token != lease_token {
-                    return Err(RuntimeError::LeaseMismatch(
-                        "commit blocked: lease ownership mismatch".into(),
-                    ));
-                }
-            }
-        }
+        self.require_own_lease(&job.id, worker_id, lease_token)?;
         self.write_record_atomic(job)?;
         Ok(())
     }
@@ -413,19 +419,8 @@ impl JobQueue {
             rec.updated_at_unix_ms = now_ms();
             self.write_record_atomic(&rec)?;
             let _ = fs::remove_file(self.lock_path(id));
-            self.emit(
-                &rec,
-                JobEventKind::StateChanged {
-                    from,
-                    to: "interrupted".into(),
-                },
-            )?;
-            self.emit(
-                &rec,
-                JobEventKind::Error {
-                    message: reason.to_string(),
-                },
-            )?;
+            self.emit(&rec, JobEventKind::StateChanged { from, to: "interrupted".into() })?;
+            self.emit(&rec, JobEventKind::Error { message: reason.to_string() })?;
         }
         Ok(rec)
     }
