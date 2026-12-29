@@ -24,6 +24,14 @@ impl JobId {
         h.update(addr.to_le_bytes());
         Self(hex::encode(&h.finalize()[..16]))
     }
+
+    /// Non-empty ASCII hex id, 8–128 chars.
+    pub fn is_valid_format(s: &str) -> bool {
+        let s = s.trim();
+        !s.is_empty()
+            && (8..=128).contains(&s.len())
+            && s.chars().all(|c| c.is_ascii_hexdigit())
+    }
 }
 
 impl Default for JobId {
@@ -36,6 +44,33 @@ impl std::fmt::Display for JobId {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.0)
     }
+}
+
+/// Parse decimal or `0x`/`0X` hex. Never substitutes zero on failure.
+pub fn parse_job_input(input: &str) -> Result<num_bigint::BigUint, crate::error::RuntimeError> {
+    use num_traits::Num;
+    let s = input.trim();
+    if s.is_empty() {
+        return Err(crate::error::RuntimeError::InvalidInput("empty input".into()));
+    }
+    if let Some(hex) = s.strip_prefix("0x").or_else(|| s.strip_prefix("0X")) {
+        if hex.is_empty() || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return Err(crate::error::RuntimeError::InvalidInput(format!(
+                "invalid hexadecimal input: {s}"
+            )));
+        }
+        return num_bigint::BigUint::from_str_radix(hex, 16).map_err(|e| {
+            crate::error::RuntimeError::InvalidInput(format!("invalid hexadecimal input: {e}"))
+        });
+    }
+    if !s.chars().all(|c| c.is_ascii_digit()) {
+        return Err(crate::error::RuntimeError::InvalidInput(format!(
+            "invalid decimal input: {s}"
+        )));
+    }
+    s.parse::<num_bigint::BigUint>().map_err(|e| {
+        crate::error::RuntimeError::InvalidInput(format!("invalid decimal input: {e}"))
+    })
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -136,6 +171,9 @@ pub struct JobRecord {
     pub verification: Option<VerificationRecord>,
     pub last_error: Option<String>,
     pub events_path: Option<PathBuf>,
+    /// Opaque claim ownership token for the current worker lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_token: Option<String>,
 }
 
 impl JobRecord {
@@ -159,6 +197,7 @@ impl JobRecord {
             verification: None,
             last_error: None,
             events_path: None,
+            lease_token: None,
         }
     }
 }
