@@ -20,7 +20,7 @@ fn cfg(dir: PathBuf) -> RuntimeConfig {
 fn submit_execute_verify_complete_persisted() {
     let dir = tempdir().unwrap();
     let q = JobQueue::open(cfg(dir.path().to_path_buf())).unwrap();
-    let mut spec = JobSpec::new("143");
+    let spec = JobSpec::new("143");
     let rec = q.submit(spec).unwrap();
     assert_eq!(rec.state, JobState::Queued);
     let w = Worker::new(q, "w1");
@@ -91,7 +91,6 @@ fn abandoned_worker_recovery_with_surviving_lock() {
     let q = JobQueue::open(cfg(dir.path().to_path_buf())).unwrap();
     let rec = q.submit(JobSpec::new("35")).unwrap();
     let claimed = q.claim_next("dead-worker").unwrap().unwrap();
-    // Force stale heartbeat
     let mut lease = q.read_lease(&claimed.id).unwrap().unwrap();
     lease.heartbeat_ms = now_ms().saturating_sub(10_000);
     q.write_lease(&claimed.id, &lease).unwrap();
@@ -142,7 +141,7 @@ fn cancellation_during_execution_not_overwritten() {
     let dir = tempdir().unwrap();
     let q = JobQueue::open(cfg(dir.path().to_path_buf())).unwrap();
     let rec = q.submit(JobSpec::new("143")).unwrap();
-    let claimed = q.claim_next("w").unwrap().unwrap();
+    let _claimed = q.claim_next("w").unwrap().unwrap();
     q.cancel(&rec.id).unwrap();
     let live = q.load(&rec.id).unwrap();
     assert_eq!(live.state, JobState::Cancelled);
@@ -173,9 +172,7 @@ fn invalid_decimal_and_hex_input_rejected() {
 fn worker_error_propagation_accurate_counts() {
     let dir = tempdir().unwrap();
     let q = JobQueue::open(cfg(dir.path().to_path_buf())).unwrap();
-    // 1 is invalid for factorization (>=2 required)
     let _ = q.submit(JobSpec::new("1"));
-    // May fail at submit or execute depending on validation path
 }
 
 #[test]
@@ -294,11 +291,8 @@ fn queued_and_interrupted_survive_worker_restart() {
     q.write_lease(&interrupted_id, &lease).unwrap();
     assert_eq!(q.recover_stale_claims().unwrap(), 1);
     assert_eq!(q.load(&interrupted_id).unwrap().state, JobState::Interrupted);
-    let remaining = if interrupted_id == queued.id {
-        to_interrupt.id.clone()
-    } else {
-        queued.id.clone()
-    };
+    let remaining =
+        if interrupted_id == queued.id { to_interrupt.id.clone() } else { queued.id.clone() };
     assert_eq!(q.load(&remaining).unwrap().state, JobState::Queued);
     let q2 = JobQueue::open(cfg(path.clone())).unwrap();
     let w = Worker::new(q2, "restart");
