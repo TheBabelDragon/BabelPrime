@@ -26,10 +26,7 @@ impl EventLog {
 
     pub fn emit(&self, event: &JobEvent) -> Result<(), RuntimeError> {
         let line = serde_json::to_string(event)?;
-        let mut f = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&self.path)?;
+        let mut f = OpenOptions::new().create(true).append(true).open(&self.path)?;
         writeln!(f, "{line}")?;
         f.sync_all()?;
         Ok(())
