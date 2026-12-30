@@ -304,10 +304,7 @@ pub fn resume_job(queue: &JobQueue, id: &JobId) -> Result<JobRecord, RuntimeErro
             rec.claimed_at_unix_ms = None;
             rec.updated_at_unix_ms = now_ms();
             queue.write_record_atomic(&rec)?;
-            queue.emit(
-                &rec,
-                JobEventKind::StateChanged { from, to: "queued".into() },
-            )?;
+            queue.emit(&rec, JobEventKind::StateChanged { from, to: "queued".into() })?;
             Ok(rec)
         }
         JobState::Queued => Ok(rec),
