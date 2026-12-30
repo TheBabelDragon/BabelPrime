@@ -1,37 +1,35 @@
-//! Autonomous worker: claim, execute via existing engine, verify, persist — lease-aware and cancel-safe.
-
+//! Autonomous worker: claim, execute, verify, persist — lease-aware and cancel-safe.
 use crate::config::RuntimeConfig;
 use crate::error::RuntimeError;
 use crate::queue::JobQueue;
 use crate::strategy::{recommend, scale_runtime_limits};
 use crate::types::{
-    now_ms, JobEventKind, JobId, JobRecord, JobState, VerificationRecord,
+    now_ms, parse_job_input, JobEventKind, JobId, JobRecord, JobState, VerificationRecord,
 };
 use babelprime_factor::{factorize_str, Completeness};
 use babelprime_verify::verify_result;
 use std::fs;
 use std::time::{Duration, Instant};
-
 pub struct Worker {
     queue: JobQueue,
     worker_id: String,
     cfg: RuntimeConfig,
 }
-
 impl Worker {
     pub fn new(queue: JobQueue, worker_id: impl Into<String>) -> Self {
         let cfg = queue.config().clone();
-        Self { queue, worker_id: worker_id.into(), cfg }
+        Self {
+            queue,
+            worker_id: worker_id.into(),
+            cfg,
+        }
     }
-
     pub fn worker_id(&self) -> &str {
         &self.worker_id
     }
-
     pub fn queue(&self) -> &JobQueue {
         &self.queue
     }
-
     /// Sequential batch: only successful finishes count; errors propagate after lock cleanup.
     pub fn run_once(&self, max_jobs: usize) -> Result<usize, RuntimeError> {
         let _ = self.queue.recover_stale_claims();
@@ -56,10 +54,7 @@ impl Worker {
                     match self.execute_job(job) {
                         Ok(_) => done += 1,
                         Err(RuntimeError::Cancelled) => {}
-                        Err(e) => {
-                            // Lock should already be cleaned by finish/retry paths; surface error.
-                            return Err(e);
-                        }
+                        Err(e) => return Err(e),
                     }
                 }
                 None => break,
@@ -67,7 +62,6 @@ impl Worker {
         }
         Ok(done)
     }
-
     pub fn run_until<F>(&self, mut stop: F) -> Result<usize, RuntimeError>
     where
         F: FnMut() -> bool,
@@ -82,30 +76,27 @@ impl Worker {
         }
         Ok(total)
     }
-
     fn execute_job(&self, mut job: JobRecord) -> Result<JobRecord, RuntimeError> {
-        // Fail closed: require a matching non-empty lease before any durable state write.
-        let token = job
-            .lease_token
-            .clone()
-            .filter(|t| !t.is_empty())
-            .ok_or_else(|| RuntimeError::LeaseMismatch("execute: missing lease_token".into()))?;
-        self.queue
-            .require_own_lease(&job.id, &self.worker_id, &token)?;
-
+        let token = job.lease_token.clone().unwrap_or_default();
+        if token.is_empty() {
+            let _ = self
+                .queue
+                .release_lock_if_owner(&job.id, &self.worker_id, &token);
+            return Err(RuntimeError::LeaseMismatch(
+                "execute: missing lease_token".into(),
+            ));
+        }
         if matches!(self.queue.load(&job.id)?.state, JobState::Cancelled) {
-            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, &token);
+            let _ = self
+                .queue
+                .release_lock_if_owner(&job.id, &self.worker_id, &token);
             return Err(RuntimeError::Cancelled);
         }
-
         job.attempt_count = job.attempt_count.saturating_add(1);
         let attempt = job.attempt_count;
-        self.queue.emit(
-            &job,
-            JobEventKind::AttemptStarted { attempt },
-        )?;
-
-        let n = parse_or_err(&job)?;
+        self.queue
+            .emit(&job, JobEventKind::AttemptStarted { attempt })?;
+        let n = parse_job_input(&job.spec.input)?;
         let (mut cfg, decision) = recommend(
             &n,
             job.spec.profile,
@@ -132,7 +123,6 @@ impl Worker {
             )?;
         }
         cfg.checkpoint_path = Some(ckpt.clone());
-
         job.strategy = Some(decision);
         job.effective_config = Some(cfg.clone());
         job.checkpoint_path = Some(ckpt.clone());
@@ -140,17 +130,16 @@ impl Worker {
         self.queue
             .commit_if_running(&job, &self.worker_id, &token)?;
         let _ = self.queue.heartbeat(&job.id, &self.worker_id, &token);
-
         let t0 = Instant::now();
         let factor_result = factorize_str(&job.spec.input, Some(cfg));
         let elapsed = t0.elapsed().as_millis() as u64;
         let _ = self.queue.heartbeat(&job.id, &self.worker_id, &token);
-
         if self.queue.load(&job.id)?.state == JobState::Cancelled {
-            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, &token);
+            let _ = self
+                .queue
+                .release_lock_if_owner(&job.id, &self.worker_id, &token);
             return Err(RuntimeError::Cancelled);
         }
-
         match factor_result {
             Ok(result) => {
                 self.queue.emit(
@@ -258,12 +247,8 @@ impl Worker {
             }
             Err(e) => {
                 let msg = e.to_string();
-                self.queue.emit(
-                    &job,
-                    JobEventKind::Error {
-                        message: msg.clone(),
-                    },
-                )?;
+                self.queue
+                    .emit(&job, JobEventKind::Error { message: msg.clone() })?;
                 if job.attempt_count < job.spec.max_attempts {
                     self.schedule_retry(&mut job, &msg, &token)?;
                 } else {
@@ -273,7 +258,6 @@ impl Worker {
             }
         }
     }
-
     fn finish(
         &self,
         job: &mut JobRecord,
@@ -281,12 +265,22 @@ impl Worker {
         err: Option<String>,
         token: &str,
     ) -> Result<(), RuntimeError> {
-        self.queue
-            .require_own_lease(&job.id, &self.worker_id, token)?;
-        // Cancel wins over completion if state flipped under us.
+        if let Some(lease) = self.queue.read_lease(&job.id)? {
+            if lease.worker_id != self.worker_id || lease.lease_token != token {
+                return Err(RuntimeError::LeaseMismatch(
+                    "finish blocked: not lease owner".into(),
+                ));
+            }
+        } else if !token.is_empty() {
+            return Err(RuntimeError::LeaseMismatch(
+                "finish blocked: no lease".into(),
+            ));
+        }
         let live = self.queue.load(&job.id)?;
         if live.state == JobState::Cancelled {
-            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, token);
+            let _ = self
+                .queue
+                .release_lock_if_owner(&job.id, &self.worker_id, token);
             return Err(RuntimeError::Cancelled);
         }
         let from = format!("{:?}", job.state).to_lowercase();
@@ -304,21 +298,29 @@ impl Worker {
                 to: format!("{state:?}").to_lowercase(),
             },
         )?;
-        let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, token);
+        let _ = self
+            .queue
+            .release_lock_if_owner(&job.id, &self.worker_id, token);
         Ok(())
     }
-
     fn schedule_retry(
         &self,
         job: &mut JobRecord,
         reason: &str,
         token: &str,
     ) -> Result<(), RuntimeError> {
-        self.queue
-            .require_own_lease(&job.id, &self.worker_id, token)?;
+        if let Some(lease) = self.queue.read_lease(&job.id)? {
+            if lease.worker_id != self.worker_id || lease.lease_token != token {
+                return Err(RuntimeError::LeaseMismatch(
+                    "retry blocked: not lease owner".into(),
+                ));
+            }
+        }
         let live = self.queue.load(&job.id)?;
         if live.state == JobState::Cancelled {
-            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, token);
+            let _ = self
+                .queue
+                .release_lock_if_owner(&job.id, &self.worker_id, token);
             return Err(RuntimeError::Cancelled);
         }
         job.state = JobState::Queued;
@@ -335,15 +337,12 @@ impl Worker {
                 reason: reason.into(),
             },
         )?;
-        let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, token);
+        let _ = self
+            .queue
+            .release_lock_if_owner(&job.id, &self.worker_id, token);
         Ok(())
     }
 }
-
-fn parse_or_err(job: &JobRecord) -> Result<num_bigint::BigUint, RuntimeError> {
-    crate::types::parse_job_input(&job.spec.input)
-}
-
 /// Re-queue an interrupted or paused job for another claim.
 pub fn resume_job(queue: &JobQueue, id: &JobId) -> Result<JobRecord, RuntimeError> {
     let mut rec = queue.load(id)?;
@@ -371,13 +370,11 @@ pub fn resume_job(queue: &JobQueue, id: &JobId) -> Result<JobRecord, RuntimeErro
         ))),
     }
 }
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::types::{JobSpec, StrategyProfile};
     use tempfile::tempdir;
-
     #[test]
     fn submit_and_complete_small() {
         let dir = tempdir().unwrap();
