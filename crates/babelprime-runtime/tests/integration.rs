@@ -217,11 +217,8 @@ fn resource_exhaustion_not_completed() {
     let dir = tempdir().unwrap();
     let q = JobQueue::open(cfg(dir.path().to_path_buf())).unwrap();
     let mut spec = JobSpec::new("1048583");
-    spec.config_override = Some(FactorJobConfig {
-        operation_budget: 1,
-        timeout_ms: 1,
-        ..Default::default()
-    });
+    spec.config_override =
+        Some(FactorJobConfig { operation_budget: 1, timeout_ms: 1, ..Default::default() });
     let rec = q.submit(spec).unwrap();
     let w = Worker::new(q, "w");
     let _ = w.run_once(1);
@@ -253,10 +250,7 @@ fn mismatched_id_filename_quarantined() {
     fs::rename(&old, &new).unwrap();
     let _ = JobQueue::open(cfg(dir.path().to_path_buf())).unwrap().list();
     assert!(fs::read_dir(
-        JobQueue::open(cfg(dir.path().to_path_buf()))
-            .unwrap()
-            .config()
-            .quarantine_dir()
+        JobQueue::open(cfg(dir.path().to_path_buf())).unwrap().config().quarantine_dir()
     )
     .unwrap()
     .next()
