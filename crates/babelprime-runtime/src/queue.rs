@@ -98,10 +98,7 @@ impl JobQueue {
         if !JobId::is_valid_format(&rec.id.0) {
             return Err(format!("invalid job id {:?}", rec.id.0));
         }
-        let stem = path
-            .file_stem()
-            .and_then(|s| s.to_str())
-            .unwrap_or("");
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
         if stem != rec.id.0 {
             return Err(format!(
                 "id/filename mismatch: record id {:?} vs file stem {:?}",
@@ -115,10 +112,7 @@ impl JobQueue {
         Ok(())
     }
     fn quarantine(&self, path: &Path, reason: String) -> Result<JobRecord, RuntimeError> {
-        let name = path
-            .file_name()
-            .and_then(|n| n.to_str())
-            .unwrap_or("unknown.json");
+        let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("unknown.json");
         let dest = self.cfg.quarantine_dir().join(format!("{}-{name}", now_ms()));
         let _ = fs::rename(path, &dest);
         Err(RuntimeError::MalformedRecord(format!(
@@ -157,7 +151,12 @@ impl JobQueue {
                 Err(e) => return Err(e),
             }
         }
-        out.sort_by(|a, b| b.spec.priority.cmp(&a.spec.priority).then(a.created_at_unix_ms.cmp(&b.created_at_unix_ms)));
+        out.sort_by(|a, b| {
+            b.spec
+                .priority
+                .cmp(&a.spec.priority)
+                .then(a.created_at_unix_ms.cmp(&b.created_at_unix_ms))
+        });
         Ok(out)
     }
     pub fn read_lease(&self, id: &JobId) -> Result<Option<WorkerLease>, RuntimeError> {
@@ -196,9 +195,7 @@ impl JobQueue {
             .read_lease(id)?
             .ok_or_else(|| RuntimeError::LeaseMismatch("no lease for heartbeat".into()))?;
         if lease.worker_id != worker_id || lease.lease_token != lease_token {
-            return Err(RuntimeError::LeaseMismatch(
-                "heartbeat: not lease owner".into(),
-            ));
+            return Err(RuntimeError::LeaseMismatch("heartbeat: not lease owner".into()));
         }
         lease.heartbeat_ms = now_ms();
         self.write_lease(id, &lease)
@@ -212,15 +209,10 @@ impl JobQueue {
                 continue;
             }
             let lock = self.lock_path(&rec.id);
-            // Atomic create-new claim
             match OpenOptions::new().write(true).create_new(true).open(&lock) {
                 Ok(mut f) => {
-                    let token = format!(
-                        "{}-{}-{}",
-                        worker_id,
-                        now,
-                        &rec.id.0[..8.min(rec.id.0.len())]
-                    );
+                    let token =
+                        format!("{}-{}-{}", worker_id, now, &rec.id.0[..8.min(rec.id.0.len())]);
                     let lease = WorkerLease {
                         worker_id: worker_id.to_string(),
                         lease_token: token.clone(),
@@ -236,19 +228,12 @@ impl JobQueue {
                     rec.claimed_at_unix_ms = Some(now);
                     rec.updated_at_unix_ms = now;
                     self.write_record_atomic(&rec)?;
-                    self.emit(
-                        &rec,
-                        JobEventKind::Claimed {
-                            worker_id: worker_id.to_string(),
-                        },
-                    )?;
+                    self.emit(&rec, JobEventKind::Claimed { worker_id: worker_id.to_string() })?;
                     return Ok(Some(rec));
                 }
                 Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
-                    // Existing lock: check expiry for takeover
                     if let Some(lease) = self.read_lease(&rec.id)? {
                         if lease.is_expired(now, timeout) {
-                            // Stale takeover: re-confirm after write
                             let token = format!(
                                 "{}-{}-takeover-{}",
                                 worker_id,
@@ -262,7 +247,6 @@ impl JobQueue {
                                 heartbeat_ms: now,
                             };
                             self.write_lease(&rec.id, &new_lease)?;
-                            // Re-read to confirm we still own it
                             if let Some(confirm) = self.read_lease(&rec.id)? {
                                 if confirm.worker_id == worker_id && confirm.lease_token == token {
                                     rec.state = JobState::Running;
@@ -282,7 +266,6 @@ impl JobQueue {
                             }
                         }
                     } else {
-                        // Lock file exists but unreadable - remove and retry next cycle
                         let _ = fs::remove_file(&lock);
                     }
                     continue;
@@ -352,7 +335,6 @@ impl JobQueue {
             if !stale {
                 continue;
             }
-            // Re-check heartbeat before interrupting
             if let Some(lease) = self.read_lease(&rec.id)? {
                 if !lease.is_expired(now_ms(), timeout) {
                     continue;
@@ -368,10 +350,7 @@ impl JobQueue {
             let _ = self.release_lock(&rec.id);
             self.emit(
                 &rec,
-                JobEventKind::StateChanged {
-                    from,
-                    to: "interrupted".into(),
-                },
+                JobEventKind::StateChanged { from, to: "interrupted".into() },
             )?;
             recovered += 1;
         }
@@ -385,12 +364,10 @@ impl JobQueue {
                 rec.state
             )));
         }
-        let from = format!("{:?}", rec.state).to_lowercase();
         rec.state = JobState::Cancelled;
         rec.updated_at_unix_ms = now_ms();
         self.write_record_atomic(&rec)?;
         self.emit(&rec, JobEventKind::Cancelled)?;
-        // Do not release active foreign lease
         if let Some(lease) = self.read_lease(id)? {
             if lease.is_expired(now_ms(), self.cfg.lease_timeout_ms) {
                 let _ = self.release_lock(id);
@@ -398,7 +375,6 @@ impl JobQueue {
         } else {
             let _ = self.release_lock(id);
         }
-        let _ = from;
         Ok(rec)
     }
     pub fn commit_if_running(
@@ -442,10 +418,7 @@ impl JobQueue {
         self.write_record_atomic(&rec)?;
         self.emit(
             &rec,
-            JobEventKind::StateChanged {
-                from,
-                to: "interrupted".into(),
-            },
+            JobEventKind::StateChanged { from, to: "interrupted".into() },
         )?;
         let _ = self.release_lock(id);
         Ok(rec)
