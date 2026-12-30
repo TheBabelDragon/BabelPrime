@@ -57,6 +57,9 @@ pub fn recommend(
             cfg.enable_p1 = true;
             cfg.enable_ecm = true;
             cfg.ecm_b1 = cfg.ecm_b1.max(5_000);
+            if cfg.ecm_b2 == 0 {
+                cfg.ecm_b2 = cfg.ecm_b1.saturating_mul(10);
+            }
             cfg.ecm_max_curves = cfg.ecm_max_curves.max(40);
             cfg.enable_qs = qs;
             cfg.operation_budget = cfg.operation_budget.max(50_000_000);
@@ -73,18 +76,22 @@ pub fn recommend(
     let decision = StrategyDecision {
         profile,
         reason,
-        enable_qs: cfg.enable_qs,
         config_hash: cfg.config_hash(),
-        input_bits: bits,
+        enable_qs: cfg.enable_qs,
     };
     (cfg, decision)
 }
 
-fn is_valid_retry_multiplier(m: f64) -> bool {
-    m.is_finite() && m > 0.0 && m <= 100.0
+/// Returns true if `m` is a finite multiplier in `(0, 1e6]`.
+pub fn is_valid_retry_multiplier(m: f64) -> bool {
+    m.is_finite() && m > 0.0 && m <= 1_000_000.0
 }
 
-/// Scale only runtime limits; algorithmic config_hash must be unchanged.
+/// Scale only runtime limits (budget/timeout) for retry.
+///
+/// Invalid multipliers (zero, negative, NaN, infinity, absurdly large) are ignored
+/// so algorithmic configuration and `config_hash` cannot be silently corrupted.
+/// Even with valid multipliers, only `operation_budget` and `timeout_ms` change.
 pub fn scale_runtime_limits(cfg: &mut FactorJobConfig, budget_mult: f64, timeout_mult: f64) {
     let hash_before = cfg.config_hash();
     if is_valid_retry_multiplier(budget_mult) {
@@ -153,7 +160,11 @@ mod tests {
     #[test]
     fn explicit_base_preserves_seed_and_qs() {
         let n = BigUint::from(143u32);
-        let base = FactorJobConfig { seed: 0xDEAD, enable_qs: true, ..Default::default() };
+        let base = FactorJobConfig {
+            seed: 0xDEAD,
+            enable_qs: true,
+            ..Default::default()
+        };
         let (cfg, d) = recommend(&n, StrategyProfile::Baseline, Some(&base));
         assert_eq!(cfg.seed, 0xDEAD);
         assert!(cfg.enable_qs);
