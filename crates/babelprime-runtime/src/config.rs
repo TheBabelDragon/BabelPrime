@@ -32,18 +32,37 @@ impl Default for RuntimeConfig {
         Self {
             data_dir: PathBuf::from(".babelprime-runtime"),
             max_concurrent_jobs: 1,
-            poll_interval_ms: 500,
-            retry_budget_multiplier: 1.5,
-            retry_timeout_multiplier: 1.5,
-            worker_max_runtime_ms: 300_000,
+            poll_interval_ms: 200,
+            retry_budget_multiplier: 2.0,
+            retry_timeout_multiplier: 2.0,
+            worker_max_runtime_ms: 0,
             lease_timeout_ms: default_lease_timeout_ms(),
         }
     }
 }
 
 impl RuntimeConfig {
-    pub fn with_data_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.data_dir = dir.into();
-        self
+    /// Alias documenting sequential batch semantics (same as `max_concurrent_jobs`).
+    pub fn max_jobs_per_batch(&self) -> usize {
+        self.max_concurrent_jobs
+    }
+
+    pub fn jobs_dir(&self) -> PathBuf {
+        self.data_dir.join("jobs")
+    }
+    pub fn locks_dir(&self) -> PathBuf {
+        self.data_dir.join("locks")
+    }
+    pub fn checkpoints_dir(&self) -> PathBuf {
+        self.data_dir.join("checkpoints")
+    }
+    pub fn results_dir(&self) -> PathBuf {
+        self.data_dir.join("results")
+    }
+    pub fn events_dir(&self) -> PathBuf {
+        self.data_dir.join("events")
+    }
+    pub fn quarantine_dir(&self) -> PathBuf {
+        self.data_dir.join("quarantine")
     }
 }
