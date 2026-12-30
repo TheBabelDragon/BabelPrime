@@ -95,10 +95,8 @@ impl Worker {
         let ckpt = self.cfg.checkpoints_dir().join(format!("{}.ckpt.json", job.id.0));
         if ckpt.exists() {
             cfg.resume_path = Some(ckpt.clone());
-            self.queue.emit(
-                &job,
-                JobEventKind::ResumeAttempt { path: ckpt.display().to_string() },
-            )?;
+            self.queue
+                .emit(&job, JobEventKind::ResumeAttempt { path: ckpt.display().to_string() })?;
         }
         cfg.checkpoint_path = Some(ckpt.clone());
         job.strategy = Some(decision);
