@@ -14,10 +14,7 @@ impl JobId {
     pub fn new() -> Self {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
-        let t = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         h.update(t.to_le_bytes());
         h.update(std::process::id().to_le_bytes());
         let addr = &h as *const _ as usize;
@@ -261,8 +258,5 @@ impl JobEvent {
 }
 
 pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
