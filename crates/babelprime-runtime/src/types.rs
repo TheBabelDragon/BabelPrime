@@ -14,7 +14,10 @@ impl JobId {
     pub fn new() -> Self {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
-        let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let t = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
         h.update(t.to_le_bytes());
         h.update(std::process::id().to_le_bytes());
         let addr = &h as *const _ as usize;
@@ -195,11 +198,22 @@ impl JobRecord {
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum JobEventKind {
     Submitted,
-    Claimed { worker_id: String },
-    StrategySelected { reason: String, profile: String },
-    AttemptStarted { attempt: u32 },
-    CheckpointWritten { path: String },
-    ResumeAttempt { path: String },
+    Claimed {
+        worker_id: String,
+    },
+    StrategySelected {
+        reason: String,
+        profile: String,
+    },
+    AttemptStarted {
+        attempt: u32,
+    },
+    CheckpointWritten {
+        path: String,
+    },
+    ResumeAttempt {
+        path: String,
+    },
     AttemptFinished {
         attempt: u32,
         completeness: String,
@@ -208,11 +222,22 @@ pub enum JobEventKind {
         budget_exhausted: bool,
         timed_out: bool,
     },
-    Verification { passed: bool, message: String },
-    StateChanged { from: String, to: String },
-    RetryScheduled { attempt: u32, reason: String },
+    Verification {
+        passed: bool,
+        message: String,
+    },
+    StateChanged {
+        from: String,
+        to: String,
+    },
+    RetryScheduled {
+        attempt: u32,
+        reason: String,
+    },
     Cancelled,
-    Error { message: String },
+    Error {
+        message: String,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -236,5 +261,8 @@ impl JobEvent {
 }
 
 pub fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
 }
