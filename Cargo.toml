@@ -13,6 +13,7 @@ members = [
     "crates/babelprime-truncatable",
     "crates/babelprime-core",
     "crates/babelprime-api",
+    "crates/babelprime-runtime",
 ]
 default-members = ["crates/babelprime-core", "crates/babelprime-api"]
 
@@ -44,6 +45,7 @@ babelprime-linear-algebra = { path = "crates/babelprime-linear-algebra", version
 babelprime-qs = { path = "crates/babelprime-qs", version = "0.4.0" }
 babelprime-truncatable = { path = "crates/babelprime-truncatable", version = "0.4.0" }
 babelprime-core = { path = "crates/babelprime-core", version = "0.4.0" }
+babelprime-runtime = { path = "crates/babelprime-runtime", version = "0.4.0" }
 
 [profile.release]
 lto = true
