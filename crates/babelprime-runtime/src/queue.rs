@@ -257,9 +257,7 @@ impl JobQueue {
                                     self.write_record_atomic(&rec)?;
                                     self.emit(
                                         &rec,
-                                        JobEventKind::Claimed {
-                                            worker_id: worker_id.to_string(),
-                                        },
+                                        JobEventKind::Claimed { worker_id: worker_id.to_string() },
                                     )?;
                                     return Ok(Some(rec));
                                 }
@@ -282,9 +280,7 @@ impl JobQueue {
         lease_token: &str,
     ) -> Result<(), RuntimeError> {
         if worker_id.is_empty() || lease_token.is_empty() {
-            return Err(RuntimeError::LeaseMismatch(
-                "empty worker_id or lease_token".into(),
-            ));
+            return Err(RuntimeError::LeaseMismatch("empty worker_id or lease_token".into()));
         }
         let lease = self
             .read_lease(id)?
@@ -348,10 +344,7 @@ impl JobQueue {
             rec.updated_at_unix_ms = now_ms();
             self.write_record_atomic(&rec)?;
             let _ = self.release_lock(&rec.id);
-            self.emit(
-                &rec,
-                JobEventKind::StateChanged { from, to: "interrupted".into() },
-            )?;
+            self.emit(&rec, JobEventKind::StateChanged { from, to: "interrupted".into() })?;
             recovered += 1;
         }
         Ok(recovered)
@@ -359,10 +352,7 @@ impl JobQueue {
     pub fn cancel(&self, id: &JobId) -> Result<JobRecord, RuntimeError> {
         let mut rec = self.load(id)?;
         if rec.state.is_terminal() {
-            return Err(RuntimeError::InvalidTransition(format!(
-                "cannot cancel {:?}",
-                rec.state
-            )));
+            return Err(RuntimeError::InvalidTransition(format!("cannot cancel {:?}", rec.state)));
         }
         rec.state = JobState::Cancelled;
         rec.updated_at_unix_ms = now_ms();
@@ -416,10 +406,7 @@ impl JobQueue {
         rec.claimed_at_unix_ms = None;
         rec.updated_at_unix_ms = now_ms();
         self.write_record_atomic(&rec)?;
-        self.emit(
-            &rec,
-            JobEventKind::StateChanged { from, to: "interrupted".into() },
-        )?;
+        self.emit(&rec, JobEventKind::StateChanged { from, to: "interrupted".into() })?;
         let _ = self.release_lock(id);
         Ok(rec)
     }
