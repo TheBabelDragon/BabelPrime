@@ -14,10 +14,7 @@ impl JobId {
     pub fn new() -> Self {
         use sha2::{Digest, Sha256};
         let mut h = Sha256::new();
-        let t = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_nanos())
-            .unwrap_or(0);
+        let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
         h.update(t.to_le_bytes());
         h.update(std::process::id().to_le_bytes());
         let addr = &h as *const _ as usize;
@@ -28,9 +25,7 @@ impl JobId {
     /// Non-empty ASCII hex id, 8–128 chars.
     pub fn is_valid_format(s: &str) -> bool {
         let s = s.trim();
-        !s.is_empty()
-            && (8..=128).contains(&s.len())
-            && s.chars().all(|c| c.is_ascii_hexdigit())
+        !s.is_empty() && (8..=128).contains(&s.len()) && s.chars().all(|c| c.is_ascii_hexdigit())
     }
 }
 
@@ -88,91 +83,112 @@ pub enum JobState {
 
 impl JobState {
     pub fn is_terminal(self) -> bool {
-        matches!(
-            self,
-            JobState::Completed | JobState::Failed | JobState::Cancelled
-        )
+        matches!(self, JobState::Completed | JobState::Failed | JobState::Cancelled)
     }
 
     pub fn is_claimable(self) -> bool {
-        matches!(
-            self,
-            JobState::Queued | JobState::Interrupted | JobState::Paused
-        )
+        matches!(self, JobState::Queued | JobState::Interrupted | JobState::Paused)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StrategyProfile {
+    #[default]
+    Baseline,
+    Conservative,
+    Balanced,
+    Research,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobSpec {
+    pub schema_version: String,
+    pub input: String,
+    pub priority: i32,
+    pub profile: StrategyProfile,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_override: Option<FactorJobConfig>,
+    #[serde(default)]
+    pub max_attempts: u32,
+}
+
+impl JobSpec {
+    pub fn new(input: impl Into<String>) -> Self {
+        Self {
+            schema_version: RUNTIME_SCHEMA_VERSION.to_string(),
+            input: input.into(),
+            priority: 0,
+            profile: StrategyProfile::Baseline,
+            config_override: None,
+            max_attempts: 3,
+        }
     }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct JobLease {
-    pub worker_id: String,
-    pub lease_token: String,
-    pub claimed_at_ms: u64,
-    pub heartbeat_ms: u64,
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CheckpointRef {
-    pub path: PathBuf,
-    pub integrity: String,
-    pub algorithm: String,
-    pub created_at_ms: u64,
+pub struct StrategyDecision {
+    pub profile: StrategyProfile,
+    pub reason: String,
+    pub config_hash: String,
+    pub enable_qs: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VerificationRecord {
-    pub verified: bool,
-    pub method: String,
-    pub detail: String,
-    pub verified_at_ms: u64,
+    pub passed: bool,
+    pub message: String,
+    pub checked_at_unix_ms: u64,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct JobRecord {
     pub schema_version: String,
     pub id: JobId,
-    pub input: String,
+    pub spec: JobSpec,
     pub state: JobState,
-    pub created_at_ms: u64,
-    pub updated_at_ms: u64,
-    pub attempt: u32,
-    pub max_attempts: u32,
-    pub lease: Option<JobLease>,
-    pub checkpoint: Option<CheckpointRef>,
+    pub created_at_unix_ms: u64,
+    pub updated_at_unix_ms: u64,
+    pub attempt_count: u32,
+    pub worker_id: Option<String>,
+    pub claimed_at_unix_ms: Option<u64>,
+    pub strategy: Option<StrategyDecision>,
+    pub effective_config: Option<FactorJobConfig>,
+    pub checkpoint_path: Option<PathBuf>,
     pub result_path: Option<PathBuf>,
+    pub result: Option<FactorizationResult>,
     pub verification: Option<VerificationRecord>,
     pub last_error: Option<String>,
-    pub config: FactorJobConfig,
-    pub strategy_hint: Option<String>,
+    pub events_path: Option<PathBuf>,
+    /// Opaque claim ownership token for the current worker lease.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lease_token: Option<String>,
 }
 
 impl JobRecord {
-    pub fn new(input: impl Into<String>, config: FactorJobConfig) -> Self {
+    pub fn new(spec: JobSpec) -> Self {
         let now = now_ms();
         Self {
             schema_version: RUNTIME_SCHEMA_VERSION.to_string(),
             id: JobId::new(),
-            input: input.into(),
+            spec,
             state: JobState::Queued,
-            created_at_ms: now,
-            updated_at_ms: now,
-            attempt: 0,
-            max_attempts: 3,
-            lease: None,
-            checkpoint: None,
+            created_at_unix_ms: now,
+            updated_at_unix_ms: now,
+            attempt_count: 0,
+            worker_id: None,
+            claimed_at_unix_ms: None,
+            strategy: None,
+            effective_config: None,
+            checkpoint_path: None,
             result_path: None,
+            result: None,
             verification: None,
             last_error: None,
-            config,
-            strategy_hint: None,
+            events_path: None,
+            lease_token: None,
         }
     }
-}
-
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct JobEvent {
-    pub job_id: JobId,
-    pub ts_ms: u64,
-    pub kind: JobEventKind,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -180,22 +196,45 @@ pub struct JobEvent {
 pub enum JobEventKind {
     Submitted,
     Claimed { worker_id: String },
-    Heartbeat { worker_id: String },
-    CheckpointSaved { path: String },
-    Retry { attempt: u32, reason: String },
-    Cancelled { reason: String },
-    Verified { ok: bool, detail: String },
-    Completed,
-    Failed { reason: String },
-    Recovered { from: String },
-    Quarantined { reason: String },
+    StrategySelected { reason: String, profile: String },
+    AttemptStarted { attempt: u32 },
+    CheckpointWritten { path: String },
+    ResumeAttempt { path: String },
+    AttemptFinished {
+        attempt: u32,
+        completeness: String,
+        elapsed_ms: u64,
+        operations: u64,
+        budget_exhausted: bool,
+        timed_out: bool,
+    },
+    Verification { passed: bool, message: String },
+    StateChanged { from: String, to: String },
+    RetryScheduled { attempt: u32, reason: String },
+    Cancelled,
     Error { message: String },
-    Interrupted { reason: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct JobEvent {
+    pub schema_version: String,
+    pub job_id: String,
+    pub at_unix_ms: u64,
+    #[serde(flatten)]
+    pub kind: JobEventKind,
+}
+
+impl JobEvent {
+    pub fn new(job_id: &str, kind: JobEventKind) -> Self {
+        Self {
+            schema_version: RUNTIME_SCHEMA_VERSION.to_string(),
+            job_id: job_id.to_string(),
+            at_unix_ms: now_ms(),
+            kind,
+        }
+    }
 }
 
 pub fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
 }
