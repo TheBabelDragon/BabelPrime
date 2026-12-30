@@ -18,11 +18,7 @@ pub struct Worker {
 impl Worker {
     pub fn new(queue: JobQueue, worker_id: impl Into<String>) -> Self {
         let cfg = queue.config().clone();
-        Self {
-            queue,
-            worker_id: worker_id.into(),
-            cfg,
-        }
+        Self { queue, worker_id: worker_id.into(), cfg }
     }
     pub fn worker_id(&self) -> &str {
         &self.worker_id
@@ -35,11 +31,7 @@ impl Worker {
         let _ = self.queue.recover_stale_claims();
         let mut done = 0usize;
         let start = Instant::now();
-        let limit = if max_jobs == 0 {
-            self.cfg.max_jobs_per_batch().max(1)
-        } else {
-            max_jobs
-        };
+        let limit = if max_jobs == 0 { self.cfg.max_jobs_per_batch().max(1) } else { max_jobs };
         loop {
             if done >= limit {
                 break;
@@ -50,13 +42,11 @@ impl Worker {
                 break;
             }
             match self.queue.claim_next(&self.worker_id)? {
-                Some(job) => {
-                    match self.execute_job(job) {
-                        Ok(_) => done += 1,
-                        Err(RuntimeError::Cancelled) => {}
-                        Err(e) => return Err(e),
-                    }
-                }
+                Some(job) => match self.execute_job(job) {
+                    Ok(_) => done += 1,
+                    Err(RuntimeError::Cancelled) => {}
+                    Err(e) => return Err(e),
+                },
                 None => break,
             }
         }
@@ -79,23 +69,16 @@ impl Worker {
     fn execute_job(&self, mut job: JobRecord) -> Result<JobRecord, RuntimeError> {
         let token = job.lease_token.clone().unwrap_or_default();
         if token.is_empty() {
-            let _ = self
-                .queue
-                .release_lock_if_owner(&job.id, &self.worker_id, &token);
-            return Err(RuntimeError::LeaseMismatch(
-                "execute: missing lease_token".into(),
-            ));
+            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, &token);
+            return Err(RuntimeError::LeaseMismatch("execute: missing lease_token".into()));
         }
         if matches!(self.queue.load(&job.id)?.state, JobState::Cancelled) {
-            let _ = self
-                .queue
-                .release_lock_if_owner(&job.id, &self.worker_id, &token);
+            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, &token);
             return Err(RuntimeError::Cancelled);
         }
         job.attempt_count = job.attempt_count.saturating_add(1);
         let attempt = job.attempt_count;
-        self.queue
-            .emit(&job, JobEventKind::AttemptStarted { attempt })?;
+        self.queue.emit(&job, JobEventKind::AttemptStarted { attempt })?;
         let n = parse_job_input(&job.spec.input)?;
         let (mut cfg, decision) = recommend(
             &n,
@@ -109,17 +92,12 @@ impl Worker {
                 self.cfg.retry_timeout_multiplier,
             );
         }
-        let ckpt = self
-            .cfg
-            .checkpoints_dir()
-            .join(format!("{}.ckpt.json", job.id.0));
+        let ckpt = self.cfg.checkpoints_dir().join(format!("{}.ckpt.json", job.id.0));
         if ckpt.exists() {
             cfg.resume_path = Some(ckpt.clone());
             self.queue.emit(
                 &job,
-                JobEventKind::ResumeAttempt {
-                    path: ckpt.display().to_string(),
-                },
+                JobEventKind::ResumeAttempt { path: ckpt.display().to_string() },
             )?;
         }
         cfg.checkpoint_path = Some(ckpt.clone());
@@ -127,17 +105,14 @@ impl Worker {
         job.effective_config = Some(cfg.clone());
         job.checkpoint_path = Some(ckpt.clone());
         job.updated_at_unix_ms = now_ms();
-        self.queue
-            .commit_if_running(&job, &self.worker_id, &token)?;
+        self.queue.commit_if_running(&job, &self.worker_id, &token)?;
         let _ = self.queue.heartbeat(&job.id, &self.worker_id, &token);
         let t0 = Instant::now();
         let factor_result = factorize_str(&job.spec.input, Some(cfg));
         let elapsed = t0.elapsed().as_millis() as u64;
         let _ = self.queue.heartbeat(&job.id, &self.worker_id, &token);
         if self.queue.load(&job.id)?.state == JobState::Cancelled {
-            let _ = self
-                .queue
-                .release_lock_if_owner(&job.id, &self.worker_id, &token);
+            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, &token);
             return Err(RuntimeError::Cancelled);
         }
         match factor_result {
@@ -156,9 +131,7 @@ impl Worker {
                 if ckpt.exists() {
                     self.queue.emit(
                         &job,
-                        JobEventKind::CheckpointWritten {
-                            path: ckpt.display().to_string(),
-                        },
+                        JobEventKind::CheckpointWritten { path: ckpt.display().to_string() },
                     )?;
                 }
                 let result_path = self.cfg.results_dir().join(format!("{}.json", job.id.0));
@@ -192,10 +165,7 @@ impl Worker {
                             };
                             self.queue.emit(
                                 &job,
-                                JobEventKind::Verification {
-                                    passed: false,
-                                    message: msg.clone(),
-                                },
+                                JobEventKind::Verification { passed: false, message: msg.clone() },
                             )?;
                             job.verification = Some(ver);
                             self.finish(
@@ -247,8 +217,7 @@ impl Worker {
             }
             Err(e) => {
                 let msg = e.to_string();
-                self.queue
-                    .emit(&job, JobEventKind::Error { message: msg.clone() })?;
+                self.queue.emit(&job, JobEventKind::Error { message: msg.clone() })?;
                 if job.attempt_count < job.spec.max_attempts {
                     self.schedule_retry(&mut job, &msg, &token)?;
                 } else {
@@ -267,20 +236,14 @@ impl Worker {
     ) -> Result<(), RuntimeError> {
         if let Some(lease) = self.queue.read_lease(&job.id)? {
             if lease.worker_id != self.worker_id || lease.lease_token != token {
-                return Err(RuntimeError::LeaseMismatch(
-                    "finish blocked: not lease owner".into(),
-                ));
+                return Err(RuntimeError::LeaseMismatch("finish blocked: not lease owner".into()));
             }
         } else if !token.is_empty() {
-            return Err(RuntimeError::LeaseMismatch(
-                "finish blocked: no lease".into(),
-            ));
+            return Err(RuntimeError::LeaseMismatch("finish blocked: no lease".into()));
         }
         let live = self.queue.load(&job.id)?;
         if live.state == JobState::Cancelled {
-            let _ = self
-                .queue
-                .release_lock_if_owner(&job.id, &self.worker_id, token);
+            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, token);
             return Err(RuntimeError::Cancelled);
         }
         let from = format!("{:?}", job.state).to_lowercase();
@@ -293,14 +256,9 @@ impl Worker {
         self.queue.write_record_atomic(job)?;
         self.queue.emit(
             job,
-            JobEventKind::StateChanged {
-                from,
-                to: format!("{state:?}").to_lowercase(),
-            },
+            JobEventKind::StateChanged { from, to: format!("{state:?}").to_lowercase() },
         )?;
-        let _ = self
-            .queue
-            .release_lock_if_owner(&job.id, &self.worker_id, token);
+        let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, token);
         Ok(())
     }
     fn schedule_retry(
@@ -311,16 +269,12 @@ impl Worker {
     ) -> Result<(), RuntimeError> {
         if let Some(lease) = self.queue.read_lease(&job.id)? {
             if lease.worker_id != self.worker_id || lease.lease_token != token {
-                return Err(RuntimeError::LeaseMismatch(
-                    "retry blocked: not lease owner".into(),
-                ));
+                return Err(RuntimeError::LeaseMismatch("retry blocked: not lease owner".into()));
             }
         }
         let live = self.queue.load(&job.id)?;
         if live.state == JobState::Cancelled {
-            let _ = self
-                .queue
-                .release_lock_if_owner(&job.id, &self.worker_id, token);
+            let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, token);
             return Err(RuntimeError::Cancelled);
         }
         job.state = JobState::Queued;
@@ -332,14 +286,9 @@ impl Worker {
         self.queue.write_record_atomic(job)?;
         self.queue.emit(
             job,
-            JobEventKind::RetryScheduled {
-                attempt: job.attempt_count,
-                reason: reason.into(),
-            },
+            JobEventKind::RetryScheduled { attempt: job.attempt_count, reason: reason.into() },
         )?;
-        let _ = self
-            .queue
-            .release_lock_if_owner(&job.id, &self.worker_id, token);
+        let _ = self.queue.release_lock_if_owner(&job.id, &self.worker_id, token);
         Ok(())
     }
 }
@@ -357,17 +306,12 @@ pub fn resume_job(queue: &JobQueue, id: &JobId) -> Result<JobRecord, RuntimeErro
             queue.write_record_atomic(&rec)?;
             queue.emit(
                 &rec,
-                JobEventKind::StateChanged {
-                    from,
-                    to: "queued".into(),
-                },
+                JobEventKind::StateChanged { from, to: "queued".into() },
             )?;
             Ok(rec)
         }
         JobState::Queued => Ok(rec),
-        other => Err(RuntimeError::InvalidTransition(format!(
-            "cannot resume {other:?}"
-        ))),
+        other => Err(RuntimeError::InvalidTransition(format!("cannot resume {other:?}"))),
     }
 }
 #[cfg(test)]
