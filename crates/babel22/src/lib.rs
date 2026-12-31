@@ -11,6 +11,7 @@
 //! - [`analysis`] — frequency / pair distribution diagnostics
 //! - [`codec`] — stable reversible text/byte interfaces
 //! - [`corpus`] — small authentic test corpus + reverse index
+//! - [`triad_field`] — exploratory 72-triad complex lattice simulation
 
 #![deny(missing_docs)]
 
@@ -21,6 +22,7 @@ pub mod base22;
 pub mod codec;
 pub mod corpus;
 pub mod gematria;
+pub mod triad_field;
 
 pub use alphabet::{
     normalize_final, symbol_at, symbol_index, AlphabetError, ALPHABET, ALPHABET_LEN,
@@ -41,4 +43,10 @@ pub use corpus::{
 };
 pub use gematria::{
     gematria_of, reverse_lookup, reverse_lookup_all, GematriaError, DEFAULT_GEMATRIA,
+};
+
+pub use triad_field::{
+    amplitude_phase_from_gematria, run_simulation, text_gematria, Complex, DominantNode,
+    SimulationConfig, SimulationResult, TriadField, DEFAULT_ALPHA, DEFAULT_BETA, DEFAULT_GAMMA,
+    DEFAULT_PERTURB_STRENGTH, DEFAULT_STEPS, FIELD_COLS, FIELD_ROWS, TRIADS, TRIAD_COUNT,
 };
