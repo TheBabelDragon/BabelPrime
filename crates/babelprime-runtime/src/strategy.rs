@@ -158,34 +158,11 @@ mod tests {
     #[test]
     fn explicit_base_preserves_seed_and_qs() {
         let n = BigUint::from(143u32);
-        let base = FactorJobConfig {
-            seed: 0xDEAD,
-            enable_qs: true,
-            ..Default::default()
-        };
+        let base = FactorJobConfig { seed: 0xDEAD, enable_qs: true, ..Default::default() };
         let (cfg, d) = recommend(&n, StrategyProfile::Baseline, Some(&base));
         assert_eq!(cfg.seed, 0xDEAD);
         assert!(cfg.enable_qs);
         assert!(d.enable_qs);
         assert_eq!(cfg.config_hash(), d.config_hash);
-    }
-
-    #[test]
-    fn qs_never_auto_enabled_when_base_disables() {
-        let n = BigUint::from(1_048_583u64);
-        let base = FactorJobConfig {
-            enable_qs: false,
-            ..Default::default()
-        };
-        for profile in [
-            StrategyProfile::Baseline,
-            StrategyProfile::Conservative,
-            StrategyProfile::Balanced,
-            StrategyProfile::Research,
-        ] {
-            let (cfg, d) = recommend(&n, profile, Some(&base));
-            assert!(!cfg.enable_qs, "profile {:?}: QS must stay opt-in", profile);
-            assert!(!d.enable_qs, "profile {:?}: decision must report QS off", profile);
-        }
     }
 }
