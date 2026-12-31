@@ -64,14 +64,12 @@ pub fn recommend(
             cfg.enable_qs = qs;
             cfg.operation_budget = cfg.operation_budget.max(50_000_000);
             cfg.timeout_ms = cfg.timeout_ms.max(120_000);
-            format!("research profile; input_bits={bits}; QS opt-in={}", cfg.enable_qs)
+            format!(
+                "research profile; input_bits={bits}; aggressive ECM; QS opt-in only (enabled={})",
+                cfg.enable_qs
+            )
         }
     };
-
-    // QS must remain opt-in unless explicitly set on base.
-    if !qs {
-        cfg.enable_qs = false;
-    }
 
     let decision = StrategyDecision {
         profile,
@@ -170,5 +168,24 @@ mod tests {
         assert!(cfg.enable_qs);
         assert!(d.enable_qs);
         assert_eq!(cfg.config_hash(), d.config_hash);
+    }
+
+    #[test]
+    fn qs_never_auto_enabled_when_base_disables() {
+        let n = BigUint::from(1_048_583u64);
+        let base = FactorJobConfig {
+            enable_qs: false,
+            ..Default::default()
+        };
+        for profile in [
+            StrategyProfile::Baseline,
+            StrategyProfile::Conservative,
+            StrategyProfile::Balanced,
+            StrategyProfile::Research,
+        ] {
+            let (cfg, d) = recommend(&n, profile, Some(&base));
+            assert!(!cfg.enable_qs, "profile {:?}: QS must stay opt-in", profile);
+            assert!(!d.enable_qs, "profile {:?}: decision must report QS off", profile);
+        }
     }
 }
