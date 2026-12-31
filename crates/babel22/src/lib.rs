@@ -1,13 +1,16 @@
-//! Babel22: Hebrew angelic cipher, gematria, and positional base-22 encoding.
+//! Babel22 / Ultimate Angelic Cipher v0.1
 //!
-//! Systems are kept separate:
-//! - Alphabet / final-form normalization
-//! - Gematria (letter → value, reverse lookup)
-//! - Angelic pair cipher (pair sums)
-//! - Positional Base22 byte codec (versioned frames)
-//! - Analysis diagnostics
-//! - High-level codec (text/bytes)
-//! - Reference-derived corpus
+//! Independent engine crate. Does not alter BabelPrime factorization,
+//! checkpoint formats, or public APIs.
+//!
+//! Modules:
+//! - [`alphabet`] — canonical 22-symbol Hebrew order with final-form normalization
+//! - [`base22`] — length-preserving positional base-22 byte codec
+//! - [`angelic`] — exact `DEFAULT_ANGELIC_PAIRS` from the Ultimate Angelic Cipher reference
+//! - [`gematria`] — forward values and reverse lookup by sum
+//! - [`analysis`] — frequency / pair distribution diagnostics
+//! - [`codec`] — stable reversible text/byte interfaces
+//! - [`corpus`] — small authentic test corpus + reverse index
 
 #![deny(missing_docs)]
 
@@ -20,11 +23,12 @@ pub mod corpus;
 pub mod gematria;
 
 pub use alphabet::{
-    normalize_final, symbol_at, symbol_index, ALPHABET, ALPHABET_LEN, AlphabetError,
+    normalize_final, symbol_at, symbol_index, AlphabetError, ALPHABET, ALPHABET_LEN,
 };
 pub use analysis::{analyze_symbols, AnalysisReport, PairCount};
 pub use angelic::{
-    decode_value, encode_char, encode_text, pair_for, AngelicError, AngelicPair, DEFAULT_ANGELIC_PAIRS,
+    decode_value, encode_char, encode_text, pair_for, AngelicError, AngelicPair,
+    DEFAULT_ANGELIC_PAIRS,
 };
 pub use base22::{decode_base22, encode_base22, Base22Error, BASE22_VERSION};
 pub use codec::{
@@ -32,5 +36,9 @@ pub use codec::{
     encode_bytes, encode_text_utf8, normalize_hebrew_finals, transliterate_english_to_hebrew,
     CodecError, CodecFrame,
 };
-pub use corpus::{build_reverse_index, verify_corpus_authenticity, CorpusEntry, CORPUS, REFERENCE_LETTER_SUMS};
-pub use gematria::{gematria_of, reverse_gematria, GematriaError, DEFAULT_GEMATRIA};
+pub use corpus::{
+    build_reverse_index, verify_corpus_authenticity, CorpusEntry, CORPUS, REFERENCE_LETTER_SUMS,
+};
+pub use gematria::{
+    gematria_of, reverse_lookup, reverse_lookup_all, GematriaError, DEFAULT_GEMATRIA,
+};

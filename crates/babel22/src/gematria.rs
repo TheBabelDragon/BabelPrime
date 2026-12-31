@@ -65,11 +65,7 @@ pub fn reverse_lookup(value: u32) -> Result<char, GematriaError> {
 
 /// All letters that share the given value (usually one).
 pub fn reverse_lookup_all(value: u32) -> Vec<char> {
-    ALPHABET
-        .iter()
-        .filter(|&&ch| gematria_of(ch).ok() == Some(value))
-        .copied()
-        .collect()
+    ALPHABET.iter().filter(|&&ch| gematria_of(ch).ok() == Some(value)).copied().collect()
 }
 
 #[cfg(test)]
