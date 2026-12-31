@@ -33,16 +33,16 @@ pub struct CorpusEntry {
 /// Small authentic lexicon derived from the reference tables themselves.
 pub const CORPUS: &[CorpusEntry] = &[
     CorpusEntry {
-        hebrew: "א", sums: "3", note: "reference-derived: aleph pair sum (א,ב) → 1+2",
+        hebrew: "א", sums: "3", note: "reference-derived: aleph pair sum (א,ב) → 1+2"
     },
     CorpusEntry {
-        hebrew: "ב", sums: "7", note: "reference-derived: bet pair sum (ג,ד) → 3+4",
+        hebrew: "ב", sums: "7", note: "reference-derived: bet pair sum (ג,ד) → 3+4"
     },
     CorpusEntry {
-        hebrew: "ג", sums: "11", note: "reference-derived: gimel pair sum (ה,ו) → 5+6",
+        hebrew: "ג", sums: "11", note: "reference-derived: gimel pair sum (ה,ו) → 5+6"
     },
     CorpusEntry {
-        hebrew: "ת", sums: "301", note: "reference-derived: tav pair sum (ש,א) → 300+1",
+        hebrew: "ת", sums: "301", note: "reference-derived: tav pair sum (ש,א) → 300+1"
     },
     CorpusEntry {
         hebrew: "אב",
