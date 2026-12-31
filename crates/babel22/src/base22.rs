@@ -83,9 +83,7 @@ pub fn decode_base22(frame: &str) -> Result<Vec<u8>, Base22Error> {
         return Err(Base22Error::UnsupportedVersion(version));
     }
     let after_ver = &rest[1..];
-    let colon = after_ver
-        .find(':')
-        .ok_or(Base22Error::Malformed("missing length colon"))?;
+    let colon = after_ver.find(':').ok_or(Base22Error::Malformed("missing length colon"))?;
     let len_str = &after_ver[..colon];
     if len_str.is_empty() || !len_str.chars().all(|c| c.is_ascii_digit()) {
         return Err(Base22Error::Malformed("invalid length"));
@@ -93,9 +91,7 @@ pub fn decode_base22(frame: &str) -> Result<Vec<u8>, Base22Error> {
     if len_str.len() > 1 && len_str.starts_with('0') {
         return Err(Base22Error::Malformed("noncanonical length with leading zeros"));
     }
-    let len: usize = len_str
-        .parse()
-        .map_err(|_| Base22Error::Malformed("invalid length"))?;
+    let len: usize = len_str.parse().map_err(|_| Base22Error::Malformed("invalid length"))?;
     let symbols = &after_ver[colon + 1..];
 
     if len == 0 {
