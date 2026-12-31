@@ -12,6 +12,7 @@
 //! - [`codec`] — stable reversible text/byte interfaces
 //! - [`corpus`] — small authentic test corpus + reverse index
 //! - [`triad_field`] — exploratory 72-triad complex lattice simulation
+//! - [`numerical_verification`] — independent numerical checks and documentation
 
 #![deny(missing_docs)]
 
@@ -22,6 +23,7 @@ pub mod base22;
 pub mod codec;
 pub mod corpus;
 pub mod gematria;
+pub mod numerical_verification;
 pub mod triad_field;
 
 pub use alphabet::{
@@ -50,3 +52,5 @@ pub use triad_field::{
     SimulationConfig, SimulationResult, TriadField, DEFAULT_ALPHA, DEFAULT_BETA, DEFAULT_GAMMA,
     DEFAULT_PERTURB_STRENGTH, DEFAULT_STEPS, FIELD_COLS, FIELD_ROWS, TRIADS, TRIAD_COUNT,
 };
+
+pub use numerical_verification::{reference_entropy, reference_polar, reference_variance};
