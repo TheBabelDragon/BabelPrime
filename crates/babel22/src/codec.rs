@@ -1,25 +1,32 @@
 //! Stable text/byte interfaces, reversible decoding, validation, and frame format.
 //!
-//! # Text encoding model
+//! # Text encoding vs transliteration
 //!
-//! `encode_text_utf8` produces [`CodecFrame::AngelicSums`] — a sequence of tokens:
+//! Two separate transformations are provided:
 //!
-//! - **Alphabet letter** (including final forms, normalized): decimal string of the
-//!   angelic pair sum (e.g. `"3"` for א). Final forms encode as their non-final
-//!   counterparts (reference normalization).
-//! - **English A–Z / digraphs**: transliterated to Hebrew first, then same as above.
-//! - **Any other Unicode character** (punctuation, whitespace, digits, emoji,
-//!   non-Latin letters, control chars): escaped as `U+HHHH` or `U+HHHHH` /
-//!   `U+HHHHHH` (1–6 uppercase hex digits of the scalar value). Never discarded
-//!   and never replaced with `?`.
+//! 1. **[`encode_text_utf8`] / [`decode_text`]** — **lossless, reversible** encoding of
+//!    arbitrary Unicode text.
+//!    - Hebrew alphabet symbols (including final forms) become decimal angelic-sum tokens.
+//!      Final forms are normalized to their non-final counterparts on encode; decode yields
+//!      the non-final form (reference alphabet identity).
+//!    - Every other scalar (English letters, punctuation, whitespace, digits, emoji, …)
+//!      becomes a `U+HHHH` escape token.
+//!    - **English is not transliterated** on this path. Round-trip holds:
+//!      `decode_text(encode_text_utf8(s)) == normalize_hebrew_finals(s)` where only
+//!      final-form Hebrew letters change to non-final (all other characters are exact).
 //!
-//! Decoding is the inverse: decimal tokens → letter via the unique pair-sum table;
-//! `U+…` tokens → the original character. Empty input yields an empty token list.
+//! 2. **[`transliterate_english_to_hebrew`]** — **lossy, irreversible** mapping of English
+//!    letters/digraphs to Hebrew letters (reference CH/SH/TH/TS/X rules). This is an
+//!    explicit, separately documented transform. Callers who want English → Hebrew →
+//!    angelic sums should apply it *before* [`encode_text_utf8`].
+//!
+//! 3. **[`encode_angelic_only`] / [`encode_angelic_strict`]** — low-level: return `Err` for
+//!    unsupported characters (never silently drop).
 
 use thiserror::Error;
 
 use crate::alphabet::{normalize_final, symbol_index};
-use crate::angelic::{decode_value, encode_char, encode_text};
+use crate::angelic::{decode_value, encode_char, AngelicError};
 use crate::base22::{decode_base22, encode_base22, Base22Error};
 
 /// High-level codec frame kinds.
@@ -39,6 +46,9 @@ pub enum CodecError {
     /// Base22 failure.
     #[error(transparent)]
     Base22(#[from] Base22Error),
+    /// Angelic encoding failure.
+    #[error(transparent)]
+    Angelic(#[from] AngelicError),
     /// Malformed angelic frame.
     #[error("malformed angelic frame: {0}")]
     MalformedAngelic(&'static str),
@@ -68,11 +78,16 @@ fn is_decimal_sum(token: &str) -> bool {
     !token.is_empty() && token.chars().all(|c| c.is_ascii_digit())
 }
 
+/// Normalize only final-form Hebrew letters to non-final; leave all other characters unchanged.
+pub fn normalize_hebrew_finals(text: &str) -> String {
+    text.chars().map(normalize_final).collect()
+}
+
 /// Transliterate English (and digraphs) to Hebrew form per reference rules.
 ///
-/// Non-English characters are left unchanged (including punctuation, digits,
-/// whitespace, emoji). Case is folded only when matching A–Z digraphs/singles;
-/// the original character is emitted for everything else.
+/// **This is not reversible.** It is an explicit, separate transform from lossless
+/// [`encode_text_utf8`]. Digraphs: CH→ח, SH→ש, TH→ת, TS→צ; X→קס; A–Z singles map to
+/// fixed Hebrew letters. Non-English characters are left unchanged.
 pub fn transliterate_english_to_hebrew(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
@@ -131,11 +146,13 @@ pub fn transliterate_english_to_hebrew(text: &str) -> String {
     out
 }
 
-/// Encode UTF-8 text into a reversible token frame.
+/// Lossless Unicode text encoding (see module docs).
+///
+/// Hebrew alphabet symbols → angelic sum tokens (finals normalized).
+/// All other characters → `U+…` escapes. English is **not** transliterated.
 pub fn encode_text_utf8(text: &str) -> CodecFrame {
-    let heb = transliterate_english_to_hebrew(text);
     let mut tokens = Vec::new();
-    for c in heb.chars() {
+    for c in text.chars() {
         let normalized = normalize_final(c);
         if symbol_index(normalized).is_ok() {
             match encode_char(normalized) {
@@ -149,7 +166,7 @@ pub fn encode_text_utf8(text: &str) -> CodecFrame {
     CodecFrame::AngelicSums(tokens)
 }
 
-/// Decode a token frame back to a Unicode string.
+/// Decode a token frame produced by [`encode_text_utf8`].
 pub fn decode_text(frame: &CodecFrame) -> Result<String, CodecError> {
     match frame {
         CodecFrame::AngelicSums(tokens) => {
@@ -191,9 +208,19 @@ pub fn decode_bytes(frame: &CodecFrame) -> Result<Vec<u8>, CodecError> {
     }
 }
 
-/// Low-level angelic-encode only (empty string for non-alphabet).
-pub fn encode_angelic_only(text: &str) -> Vec<String> {
-    encode_text(text)
+/// Low-level angelic encoding of a single character: `Ok(sum)` or explicit `Err`.
+pub fn encode_angelic_char(c: char) -> Result<String, AngelicError> {
+    encode_char(c)
+}
+
+/// Low-level angelic encoding: one result per character; never silently drops.
+pub fn encode_angelic_only(text: &str) -> Vec<Result<String, AngelicError>> {
+    text.chars().map(encode_char).collect()
+}
+
+/// Angelic-encode alphabet-only text; `Err` if any character is unsupported.
+pub fn encode_angelic_strict(text: &str) -> Result<Vec<String>, AngelicError> {
+    text.chars().map(encode_char).collect()
 }
 
 #[cfg(test)]
@@ -224,10 +251,18 @@ mod tests {
     }
 
     #[test]
-    fn hebrew_roundtrip() {
+    fn hebrew_roundtrip_exact_non_final() {
+        let text = "שלומ";
+        let f = encode_text_utf8(text);
+        assert_eq!(decode_text(&f).unwrap(), text);
+    }
+
+    #[test]
+    fn hebrew_finals_normalize_on_roundtrip() {
         let text = "שלום";
         let f = encode_text_utf8(text);
         let decoded = decode_text(&f).unwrap();
+        assert_eq!(decoded, normalize_hebrew_finals(text));
         assert_eq!(decoded, "שלומ");
     }
 
@@ -248,72 +283,105 @@ mod tests {
     }
 
     #[test]
-    fn mixed_hebrew_english_punctuation_whitespace() {
-        let text = "שלום, Hello!";
-        let f = encode_text_utf8(text);
-        let d = decode_text(&f).unwrap();
-        assert!(!d.contains('?'));
-        let f2 = encode_text_utf8(&d);
-        let d2 = decode_text(&f2).unwrap();
-        assert_eq!(d, d2);
-    }
-
-    #[test]
-    fn digits_punctuation_emoji_roundtrip() {
-        let text = "A1! 😂\t\n.";
-        let f = encode_text_utf8(text);
-        let d = decode_text(&f).unwrap();
-        assert!(!d.contains('?'));
-        match &f {
-            CodecFrame::AngelicSums(tokens) => {
-                assert!(tokens.iter().any(|t| t.starts_with("U+")));
-                assert!(tokens.iter().any(|t| is_decimal_sum(t)));
-            }
-            _ => panic!("expected AngelicSums"),
-        }
-        assert_eq!(d.chars().filter(|&c| c == '😂').count(), 1);
-        assert!(d.contains('!'));
-        assert!(d.contains('1'));
-        assert!(d.contains('\t'));
-        assert!(d.contains('\n'));
-        assert!(d.contains('.'));
-    }
-
-    #[test]
-    fn pure_emoji_and_space_exact() {
-        let text = " 😀 ";
-        let f = encode_text_utf8(text);
-        let d = decode_text(&f).unwrap();
-        assert_eq!(d, text);
-    }
-
-    #[test]
-    fn pure_punctuation_exact() {
-        let text = ",.;:!?-_()[]{}";
+    fn exact_roundtrip_english() {
+        let text = "Hello, World!";
         let f = encode_text_utf8(text);
         assert_eq!(decode_text(&f).unwrap(), text);
     }
 
     #[test]
-    fn rejects_empty_token_and_bad_escape() {
-        let bad = CodecFrame::AngelicSums(vec!["".into()]);
-        assert!(decode_text(&bad).is_err());
-        let bad2 = CodecFrame::AngelicSums(vec!["U+".into()]);
-        assert!(decode_text(&bad2).is_err());
-        let bad3 = CodecFrame::AngelicSums(vec!["U+ZZZZ".into()]);
-        assert!(decode_text(&bad3).is_err());
-        let bad4 = CodecFrame::AngelicSums(vec!["not-a-token".into()]);
-        assert!(decode_text(&bad4).is_err());
+    fn exact_roundtrip_mixed_no_finals() {
+        let text = "Hello שלומ 123!";
+        let f = encode_text_utf8(text);
+        assert_eq!(decode_text(&f).unwrap(), text);
     }
 
     #[test]
-    fn no_question_mark_placeholder() {
-        let text = "hi 🎉 world!";
+    fn exact_roundtrip_punctuation_whitespace_digits_emoji() {
+        let text = "A1! 😂\t\n.,;:()-_";
         let f = encode_text_utf8(text);
-        if let CodecFrame::AngelicSums(tokens) = &f {
-            assert!(tokens.iter().all(|t| t != "?" && !t.is_empty()));
+        assert_eq!(decode_text(&f).unwrap(), text);
+    }
+
+    #[test]
+    fn exact_roundtrip_pure_emoji_space() {
+        let text = " 😀 ";
+        assert_eq!(decode_text(&encode_text_utf8(text)).unwrap(), text);
+    }
+
+    #[test]
+    fn exact_roundtrip_pure_punctuation() {
+        let text = ",.;:!?-_()[]{}";
+        assert_eq!(decode_text(&encode_text_utf8(text)).unwrap(), text);
+    }
+
+    #[test]
+    fn decode_encode_equals_input_property() {
+        let samples = [
+            "",
+            "abc",
+            "Hello",
+            "שלומ",
+            "את",
+            "test 123",
+            "emoji 🎉 party!",
+            "mixed: שלומ + Hello",
+            "\t\n\r",
+            "日本語",
+        ];
+        for s in samples {
+            let decoded = decode_text(&encode_text_utf8(s)).unwrap();
+            assert_eq!(decoded, s, "failed for {s:?}");
         }
-        let d = decode_text(&f).unwrap();
-        assert!(!d.chars().any(|c| c == '?' && !text.contains('?')));
+    }
+
+    #[test]
+    fn decode_encode_equals_normalized_finals() {
+        let s = "שלום";
+        let decoded = decode_text(&encode_text_utf8(s)).unwrap();
+        assert_eq!(decoded, normalize_hebrew_finals(s));
+    }
+
+    #[test]
+    fn english_not_transliterated_by_encode_text_utf8() {
+        let f = encode_text_utf8("A");
+        match &f {
+            CodecFrame::AngelicSums(tokens) => {
+                assert_eq!(tokens.len(), 1);
+                assert_eq!(tokens[0], "U+41");
+            }
+            _ => panic!("expected AngelicSums"),
+        }
+        assert_eq!(decode_text(&f).unwrap(), "A");
+    }
+
+    #[test]
+    fn transliteration_is_separate_api() {
+        let t = transliterate_english_to_hebrew("CHAT");
+        assert_eq!(t, "חאט");
+        let f = encode_text_utf8(&t);
+        match &f {
+            CodecFrame::AngelicSums(tokens) => {
+                assert!(tokens.iter().all(|tok| is_decimal_sum(tok)));
+            }
+            _ => panic!("expected AngelicSums"),
+        }
+    }
+
+    #[test]
+    fn rejects_empty_token_and_bad_escape() {
+        assert!(decode_text(&CodecFrame::AngelicSums(vec!["".into()])).is_err());
+        assert!(decode_text(&CodecFrame::AngelicSums(vec!["U+".into()])).is_err());
+        assert!(decode_text(&CodecFrame::AngelicSums(vec!["U+ZZZZ".into()])).is_err());
+        assert!(decode_text(&CodecFrame::AngelicSums(vec!["not-a-token".into()])).is_err());
+    }
+
+    #[test]
+    fn angelic_only_errors_on_unsupported() {
+        let results = encode_angelic_only("א!");
+        assert!(results[0].is_ok());
+        assert!(results[1].is_err());
+        assert!(encode_angelic_strict("שלומ").is_ok());
+        assert!(encode_angelic_strict("hi").is_err());
     }
 }
