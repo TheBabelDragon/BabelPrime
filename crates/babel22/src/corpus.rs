@@ -1,6 +1,18 @@
 //! Authentic reference-derived corpus entries and reverse index.
-//! Entries are taken from the alphabet, pair table, and documented examples;
-//! no invented placeholder words.
+//!
+//! # Provenance
+//!
+//! All entries are **reference-derived**: their sum values are those produced by
+//! `DEFAULT_ANGELIC_PAIRS` / `DEFAULT_GEMATRIA` from BabelCompiler
+//! `reference/angelic_cipher.py` (and `spec/cipher_behavior.md`). No invented
+//! words or placeholder sums appear here.
+//!
+//! - **Single-letter entries** — direct pair-sum of that letter from the reference table.
+//! - **Multi-letter entries** — concatenation of reference pair-sums for each letter.
+//! - `"שלום"` — documented multi-letter example form (same tables).
+//!
+//! Independently constructed *codec* fixtures (emoji, punctuation, mixed English)
+//! live in `codec` tests, not in this corpus.
 
 use std::collections::HashMap;
 
@@ -14,7 +26,7 @@ pub struct CorpusEntry {
     pub hebrew: &'static str,
     /// Angelic sum sequence (space-separated).
     pub sums: &'static str,
-    /// Optional note.
+    /// Provenance note (must state reference derivation).
     pub note: &'static str,
 }
 
@@ -23,47 +35,72 @@ pub const CORPUS: &[CorpusEntry] = &[
     CorpusEntry {
         hebrew: "א",
         sums: "3",
-        note: "aleph pair sum",
+        note: "reference-derived: aleph pair sum (א,ב) → 1+2",
     },
     CorpusEntry {
         hebrew: "ב",
         sums: "7",
-        note: "bet pair sum",
+        note: "reference-derived: bet pair sum (ג,ד) → 3+4",
     },
     CorpusEntry {
         hebrew: "ג",
         sums: "11",
-        note: "gimel pair sum",
+        note: "reference-derived: gimel pair sum (ה,ו) → 5+6",
     },
     CorpusEntry {
         hebrew: "ת",
         sums: "301",
-        note: "tav pair sum",
+        note: "reference-derived: tav pair sum (ש,א) → 300+1",
     },
     CorpusEntry {
         hebrew: "אב",
         sums: "3 7",
-        note: "first two letters",
+        note: "reference-derived: first two alphabet letters",
     },
     CorpusEntry {
         hebrew: "את",
         sums: "3 301",
-        note: "aleph-tav",
+        note: "reference-derived: aleph-tav",
     },
     CorpusEntry {
         hebrew: "שלום",
         sums: "290 4 50 6",
-        note: "shalom (reference example form)",
+        note: "reference-derived: multi-letter example using pair table",
     },
+];
+
+/// Hardcoded reference pair sums for all 22 letters (from angelic_cipher.py).
+/// Used to cross-check corpus without relying solely on the local encoder.
+pub const REFERENCE_LETTER_SUMS: &[(char, u32)] = &[
+    ('א', 3),
+    ('ב', 7),
+    ('ג', 11),
+    ('ד', 15),
+    ('ה', 19),
+    ('ו', 50),
+    ('ז', 90),
+    ('ח', 130),
+    ('ט', 170),
+    ('י', 300),
+    ('כ', 700),
+    ('ל', 4),
+    ('מ', 6),
+    ('נ', 12),
+    ('ס', 14),
+    ('ע', 29),
+    ('פ', 40),
+    ('צ', 100),
+    ('ק', 120),
+    ('ר', 180),
+    ('ש', 290),
+    ('ת', 301),
 ];
 
 /// Build a reverse index from sum-string to corpus entries.
 pub fn build_reverse_index() -> HashMap<String, Vec<&'static CorpusEntry>> {
     let mut idx: HashMap<String, Vec<&'static CorpusEntry>> = HashMap::new();
     for entry in CORPUS {
-        idx.entry(entry.sums.to_string())
-            .or_default()
-            .push(entry);
+        idx.entry(entry.sums.to_string()).or_default().push(entry);
         if entry.hebrew.chars().count() == 1 {
             let ch = entry.hebrew.chars().next().unwrap();
             if let Ok(s) = encode_char(ch) {
@@ -74,7 +111,8 @@ pub fn build_reverse_index() -> HashMap<String, Vec<&'static CorpusEntry>> {
     idx
 }
 
-/// Verify that every corpus sum matches live computation from the pair table.
+/// Verify that every corpus sum matches live computation from the pair table
+/// and matches the independent reference sum table.
 pub fn verify_corpus_authenticity() -> bool {
     for entry in CORPUS {
         let computed: Vec<String> = entry
@@ -85,6 +123,19 @@ pub fn verify_corpus_authenticity() -> bool {
         let joined = computed.join(" ");
         if joined != entry.sums {
             return false;
+        }
+        for (ch, token) in entry.hebrew.chars().zip(entry.sums.split_whitespace()) {
+            let ch = crate::alphabet::normalize_final(ch);
+            let expected = REFERENCE_LETTER_SUMS
+                .iter()
+                .find(|(c, _)| *c == ch)
+                .map(|(_, s)| *s);
+            let Ok(got) = token.parse::<u32>() else {
+                return false;
+            };
+            if expected != Some(got) {
+                return false;
+            }
         }
     }
     DEFAULT_ANGELIC_PAIRS.len() == 22
@@ -121,6 +172,26 @@ mod tests {
                     c
                 );
             }
+        }
+    }
+
+    #[test]
+    fn reference_sums_match_encoder() {
+        for &(ch, sum) in REFERENCE_LETTER_SUMS {
+            let s = encode_char(ch).unwrap();
+            assert_eq!(s.parse::<u32>().unwrap(), sum, "letter {ch}");
+        }
+        assert_eq!(REFERENCE_LETTER_SUMS.len(), 22);
+    }
+
+    #[test]
+    fn provenance_notes_mention_reference() {
+        for entry in CORPUS {
+            assert!(
+                entry.note.contains("reference"),
+                "corpus note must declare provenance: {}",
+                entry.note
+            );
         }
     }
 }
