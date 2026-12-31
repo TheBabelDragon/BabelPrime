@@ -63,7 +63,14 @@ pub fn encode_base22(data: &[u8]) -> String {
 }
 
 /// Decode a base-22 frame back to the original bytes (length-preserving).
+///
+/// Rejects noncanonical frames: leading zeros in the length field (except `"0"`),
+/// whitespace anywhere, empty symbol payload when `len > 0`, payload magnitude
+/// larger than the declared length, invalid alphabet symbols, and wrong version.
 pub fn decode_base22(frame: &str) -> Result<Vec<u8>, Base22Error> {
+    if frame.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(Base22Error::Malformed("whitespace or control character in frame"));
+    }
     if !frame.starts_with("B22") {
         return Err(Base22Error::Malformed("missing B22 magic"));
     }
@@ -83,6 +90,9 @@ pub fn decode_base22(frame: &str) -> Result<Vec<u8>, Base22Error> {
     if len_str.is_empty() || !len_str.chars().all(|c| c.is_ascii_digit()) {
         return Err(Base22Error::Malformed("invalid length"));
     }
+    if len_str.len() > 1 && len_str.starts_with('0') {
+        return Err(Base22Error::Malformed("noncanonical length with leading zeros"));
+    }
     let len: usize = len_str
         .parse()
         .map_err(|_| Base22Error::Malformed("invalid length"))?;
@@ -93,6 +103,10 @@ pub fn decode_base22(frame: &str) -> Result<Vec<u8>, Base22Error> {
             return Err(Base22Error::Malformed("empty length but symbols present"));
         }
         return Ok(Vec::new());
+    }
+
+    if symbols.is_empty() {
+        return Err(Base22Error::Malformed("missing symbols for non-empty payload"));
     }
 
     let mut n: Vec<u8> = vec![0];
@@ -220,10 +234,38 @@ mod tests {
         assert!(decode_base22("B221abc:").is_err());
         assert!(decode_base22("B2210:א").is_err());
         assert!(decode_base22("XXXX").is_err());
+        assert!(decode_base22(" B2210:").is_err());
+        assert!(decode_base22("B2210:\n").is_err() || decode_base22("B2210:\n").is_err());
+        assert!(decode_base22("B22101:").is_err());
+        assert!(decode_base22("B221001:א").is_err());
     }
 
     #[test]
     fn invalid_symbol() {
         assert!(decode_base22("B2212:!!").is_err());
+        assert!(decode_base22("B2211:A").is_err());
+        assert!(decode_base22("B2211: ").is_err());
+    }
+
+    #[test]
+    fn trailing_and_wrong_version() {
+        assert!(decode_base22("B2200:").is_err());
+        assert!(decode_base22("B2220:").is_err());
+    }
+
+    #[test]
+    fn encode_is_canonical_decode() {
+        for data in [
+            vec![],
+            vec![0u8],
+            vec![0, 0, 0],
+            vec![1, 2, 3],
+            (0u8..40).collect::<Vec<_>>(),
+        ] {
+            let enc = encode_base22(&data);
+            let dec = decode_base22(&enc).unwrap();
+            assert_eq!(dec, data, "roundtrip {data:?}");
+            assert_eq!(encode_base22(&dec), enc);
+        }
     }
 }
