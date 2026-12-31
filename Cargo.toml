@@ -14,7 +14,6 @@ members = [
     "crates/babelprime-core",
     "crates/babelprime-api",
     "crates/babelprime-runtime",
-    "crates/babel22",
 ]
 default-members = ["crates/babelprime-core", "crates/babelprime-api"]
 
