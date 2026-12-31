@@ -75,9 +75,7 @@ pub fn encode_char(c: char) -> Result<String, AngelicError> {
 
 /// Encode text: sequence of sum strings (unknown characters become empty string).
 pub fn encode_text(text: &str) -> Vec<String> {
-    text.chars()
-        .map(|c| encode_char(c).unwrap_or_default())
-        .collect()
+    text.chars().map(|c| encode_char(c).unwrap_or_default()).collect()
 }
 
 /// Decode a sum string back to the unique letter.
@@ -85,10 +83,7 @@ pub fn decode_value(sum: &str) -> Result<char, AngelicError> {
     if sum.is_empty() {
         return Err(AngelicError::NoLetterForSum(sum.to_string()));
     }
-    sum_to_letter()
-        .get(sum)
-        .copied()
-        .ok_or_else(|| AngelicError::NoLetterForSum(sum.to_string()))
+    sum_to_letter().get(sum).copied().ok_or_else(|| AngelicError::NoLetterForSum(sum.to_string()))
 }
 
 #[cfg(test)]
@@ -151,10 +146,7 @@ mod tests {
     fn roundtrip_hebrew() {
         let text = "אבגדהוזחטיכלמנסעפצקרשת";
         let encoded = encode_text(text);
-        let decoded: String = encoded
-            .iter()
-            .map(|s| decode_value(s).unwrap())
-            .collect();
+        let decoded: String = encoded.iter().map(|s| decode_value(s).unwrap()).collect();
         assert_eq!(decoded, text);
     }
 }

@@ -33,34 +33,22 @@ pub struct CorpusEntry {
 /// Small authentic lexicon derived from the reference tables themselves.
 pub const CORPUS: &[CorpusEntry] = &[
     CorpusEntry {
-        hebrew: "א",
-        sums: "3",
-        note: "reference-derived: aleph pair sum (א,ב) → 1+2",
+        hebrew: "א", sums: "3", note: "reference-derived: aleph pair sum (א,ב) → 1+2",
     },
     CorpusEntry {
-        hebrew: "ב",
-        sums: "7",
-        note: "reference-derived: bet pair sum (ג,ד) → 3+4",
+        hebrew: "ב", sums: "7", note: "reference-derived: bet pair sum (ג,ד) → 3+4",
     },
     CorpusEntry {
-        hebrew: "ג",
-        sums: "11",
-        note: "reference-derived: gimel pair sum (ה,ו) → 5+6",
+        hebrew: "ג", sums: "11", note: "reference-derived: gimel pair sum (ה,ו) → 5+6",
     },
     CorpusEntry {
-        hebrew: "ת",
-        sums: "301",
-        note: "reference-derived: tav pair sum (ש,א) → 300+1",
+        hebrew: "ת", sums: "301", note: "reference-derived: tav pair sum (ש,א) → 300+1",
     },
     CorpusEntry {
-        hebrew: "אב",
-        sums: "3 7",
-        note: "reference-derived: first two alphabet letters",
+        hebrew: "אב", sums: "3 7", note: "reference-derived: first two alphabet letters",
     },
     CorpusEntry {
-        hebrew: "את",
-        sums: "3 301",
-        note: "reference-derived: aleph-tav",
+        hebrew: "את", sums: "3 301", note: "reference-derived: aleph-tav",
     },
     CorpusEntry {
         hebrew: "שלום",
@@ -115,21 +103,16 @@ pub fn build_reverse_index() -> HashMap<String, Vec<&'static CorpusEntry>> {
 /// and matches the independent reference sum table.
 pub fn verify_corpus_authenticity() -> bool {
     for entry in CORPUS {
-        let computed: Vec<String> = entry
-            .hebrew
-            .chars()
-            .map(|c| encode_char(c).unwrap_or_default())
-            .collect();
+        let computed: Vec<String> =
+            entry.hebrew.chars().map(|c| encode_char(c).unwrap_or_default()).collect();
         let joined = computed.join(" ");
         if joined != entry.sums {
             return false;
         }
         for (ch, token) in entry.hebrew.chars().zip(entry.sums.split_whitespace()) {
             let ch = crate::alphabet::normalize_final(ch);
-            let expected = REFERENCE_LETTER_SUMS
-                .iter()
-                .find(|(c, _)| *c == ch)
-                .map(|(_, s)| *s);
+            let expected =
+                REFERENCE_LETTER_SUMS.iter().find(|(c, _)| *c == ch).map(|(_, s)| *s);
             let Ok(got) = token.parse::<u32>() else {
                 return false;
             };
@@ -166,11 +149,7 @@ mod tests {
     fn no_invented_entries() {
         for entry in CORPUS {
             for c in entry.hebrew.chars() {
-                assert!(
-                    crate::alphabet::symbol_index(c).is_ok(),
-                    "bad char {}",
-                    c
-                );
+                assert!(crate::alphabet::symbol_index(c).is_ok(), "bad char {}", c);
             }
         }
     }
