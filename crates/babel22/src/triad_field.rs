@@ -175,7 +175,13 @@ impl TriadField {
     }
 
     /// Evolve for `steps` iterations; return variance and entropy histories.
-    pub fn evolve(&mut self, steps: usize, alpha: f64, beta: f64, gamma: f64) -> (Vec<f64>, Vec<f64>) {
+    pub fn evolve(
+        &mut self,
+        steps: usize,
+        alpha: f64,
+        beta: f64,
+        gamma: f64,
+    ) -> (Vec<f64>, Vec<f64>) {
         let mut var_hist = Vec::with_capacity(steps);
         let mut ent_hist = Vec::with_capacity(steps);
         for _ in 0..steps {
@@ -224,9 +230,7 @@ impl TriadField {
         idxs.sort_by(|&a, &b| {
             let aa = self.cells[a].abs();
             let bb = self.cells[b].abs();
-            bb.partial_cmp(&aa)
-                .unwrap_or(std::cmp::Ordering::Equal)
-                .then_with(|| a.cmp(&b))
+            bb.partial_cmp(&aa).unwrap_or(std::cmp::Ordering::Equal).then_with(|| a.cmp(&b))
         });
         idxs.into_iter()
             .take(n.min(TRIAD_COUNT))
@@ -308,11 +312,7 @@ impl SimulationResult {
     /// CSV export: `step,variance,entropy` plus top nodes.
     pub fn to_csv(&self) -> String {
         let mut s = String::from("step,variance,entropy\n");
-        for (i, (v, e)) in self
-            .variance_history
-            .iter()
-            .zip(self.entropy_history.iter())
-            .enumerate()
+        for (i, (v, e)) in self.variance_history.iter().zip(self.entropy_history.iter()).enumerate()
         {
             s.push_str(&format!("{i},{v},{e}\n"));
         }
@@ -406,7 +406,7 @@ mod tests {
             + field.get(1, 0)
             + field.get(0, FIELD_COLS - 1)
             + field.get(0, 1))
-            .scale(0.25);
+        .scale(0.25);
         assert!((avg.re - direct.re).abs() < 1e-12);
         assert!((avg.im - direct.im).abs() < 1e-12);
     }
@@ -444,11 +444,7 @@ mod tests {
 
     #[test]
     fn dominant_ordering_deterministic() {
-        let cfg = SimulationConfig {
-            steps: 50,
-            perturb_strength: Some(3.0),
-            ..Default::default()
-        };
+        let cfg = SimulationConfig { steps: 50, perturb_strength: Some(3.0), ..Default::default() };
         let r1 = run_simulation(&cfg);
         let r2 = run_simulation(&cfg);
         assert_eq!(r1.top_ten.len(), 10);
