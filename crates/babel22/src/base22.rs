@@ -255,13 +255,8 @@ mod tests {
 
     #[test]
     fn encode_is_canonical_decode() {
-        for data in [
-            vec![],
-            vec![0u8],
-            vec![0, 0, 0],
-            vec![1, 2, 3],
-            (0u8..40).collect::<Vec<_>>(),
-        ] {
+        for data in [vec![], vec![0u8], vec![0, 0, 0], vec![1, 2, 3], (0u8..40).collect::<Vec<_>>()]
+        {
             let enc = encode_base22(&data);
             let dec = decode_base22(&enc).unwrap();
             assert_eq!(dec, data, "roundtrip {data:?}");
