@@ -45,11 +45,11 @@ pub const CORPUS: &[CorpusEntry] = &[
         hebrew: "ת", sums: "301", note: "reference-derived: tav pair sum (ש,א) → 300+1",
     },
     CorpusEntry {
-        hebrew: "אב", sums: "3 7", note: "reference-derived: first two alphabet letters",
+        hebrew: "אב",
+        sums: "3 7",
+        note: "reference-derived: first two alphabet letters",
     },
-    CorpusEntry {
-        hebrew: "את", sums: "3 301", note: "reference-derived: aleph-tav",
-    },
+    CorpusEntry { hebrew: "את", sums: "3 301", note: "reference-derived: aleph-tav" },
     CorpusEntry {
         hebrew: "שלום",
         sums: "290 4 50 6",
@@ -111,8 +111,7 @@ pub fn verify_corpus_authenticity() -> bool {
         }
         for (ch, token) in entry.hebrew.chars().zip(entry.sums.split_whitespace()) {
             let ch = crate::alphabet::normalize_final(ch);
-            let expected =
-                REFERENCE_LETTER_SUMS.iter().find(|(c, _)| *c == ch).map(|(_, s)| *s);
+            let expected = REFERENCE_LETTER_SUMS.iter().find(|(c, _)| *c == ch).map(|(_, s)| *s);
             let Ok(got) = token.parse::<u32>() else {
                 return false;
             };
