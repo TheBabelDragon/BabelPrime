@@ -124,10 +124,7 @@ pub fn transliterate_english_to_hebrew(text: &str) -> String {
 
     while i < chars.len() {
         if i + 1 < chars.len() {
-            let two: String = chars[i..i + 2]
-                .iter()
-                .map(|c| c.to_ascii_uppercase())
-                .collect();
+            let two: String = chars[i..i + 2].iter().map(|c| c.to_ascii_uppercase()).collect();
             if let Some((_, heb)) = digraphs.iter().find(|(d, _)| *d == two) {
                 out.push_str(heb);
                 i += 2;
@@ -189,9 +186,9 @@ pub fn decode_text(frame: &CodecFrame) -> Result<String, CodecError> {
             Ok(out)
         }
         CodecFrame::Text(t) => Ok(t.clone()),
-        CodecFrame::Base22(_) => Err(CodecError::Decode(
-            "cannot decode base22 frame as text".into(),
-        )),
+        CodecFrame::Base22(_) => {
+            Err(CodecError::Decode("cannot decode base22 frame as text".into()))
+        }
     }
 }
 
@@ -268,7 +265,8 @@ mod tests {
 
     #[test]
     fn final_forms_encode_as_non_final() {
-        for (final_ch, normal) in [('ך', 'כ'), ('ם', 'מ'), ('ן', 'נ'), ('ף', 'פ'), ('ץ', 'צ')] {
+        for (final_ch, normal) in [('ך', 'כ'), ('ם', 'מ'), ('ן', 'נ'), ('ף', 'פ'), ('ץ', 'צ')]
+        {
             let f = encode_text_utf8(&final_ch.to_string());
             let d = decode_text(&f).unwrap();
             assert_eq!(d, normal.to_string(), "final {final_ch}");
