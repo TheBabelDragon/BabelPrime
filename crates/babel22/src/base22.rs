@@ -1,5 +1,8 @@
 //! Versioned, deterministic, reversible positional base-22 byte encoding
 //! with explicit framing and length preservation (including leading zeros).
+//!
+//! Arbitrary-length payloads are supported via big-endian byte-vector arithmetic
+//! (no fixed-width integer overflow or silent truncation).
 
 use thiserror::Error;
 
@@ -27,8 +30,8 @@ pub enum Base22Error {
 /// Frame format (UTF-8 text):
 ///   `B22` + version_char + length_decimal + `:` + symbols
 ///
-/// Length is the original byte count so leading zero bytes and empty input
-/// are preserved exactly on decode.
+/// The length field is the original byte count so leading zero bytes and empty
+/// input are preserved exactly on decode. Payload size is unbounded.
 pub fn encode_base22(data: &[u8]) -> String {
     let mut out = String::from("B22");
     out.push(BASE22_VERSION as char);
@@ -39,18 +42,19 @@ pub fn encode_base22(data: &[u8]) -> String {
         return out;
     }
 
-    let mut n = num_from_bytes(data);
-    let mut digits = Vec::new();
-    if n == 0 {
-        digits.push(0u8);
-    } else {
-        while n > 0 {
-            let rem = (n % ALPHABET_LEN as u128) as u8;
-            digits.push(rem);
-            n /= ALPHABET_LEN as u128;
-        }
-        digits.reverse();
+    let mut n: Vec<u8> = data.to_vec();
+    strip_leading_zeros(&mut n);
+    if n.is_empty() {
+        out.push(symbol_at(0).unwrap());
+        return out;
     }
+
+    let mut digits = Vec::new();
+    while !is_zero(&n) {
+        let rem = divmod_small(&mut n, ALPHABET_LEN as u32);
+        digits.push(rem as u8);
+    }
+    digits.reverse();
 
     for d in digits {
         out.push(symbol_at(d as usize).unwrap());
@@ -76,6 +80,9 @@ pub fn decode_base22(frame: &str) -> Result<Vec<u8>, Base22Error> {
         .find(':')
         .ok_or(Base22Error::Malformed("missing length colon"))?;
     let len_str = &after_ver[..colon];
+    if len_str.is_empty() || !len_str.chars().all(|c| c.is_ascii_digit()) {
+        return Err(Base22Error::Malformed("invalid length"));
+    }
     let len: usize = len_str
         .parse()
         .map_err(|_| Base22Error::Malformed("invalid length"))?;
@@ -88,45 +95,74 @@ pub fn decode_base22(frame: &str) -> Result<Vec<u8>, Base22Error> {
         return Ok(Vec::new());
     }
 
-    let mut n: u128 = 0;
+    let mut n: Vec<u8> = vec![0];
     for c in symbols.chars() {
         let idx = symbol_index(c).map_err(|_| Base22Error::InvalidSymbol(c))?;
-        n = n
-            .checked_mul(ALPHABET_LEN as u128)
-            .and_then(|x| x.checked_add(idx as u128))
-            .ok_or(Base22Error::Malformed("integer overflow"))?;
+        mul_small(&mut n, ALPHABET_LEN as u32);
+        add_small(&mut n, idx as u32);
     }
 
-    let mut bytes = num_to_be_bytes(n);
-    if bytes.len() < len {
-        let mut padded = vec![0u8; len - bytes.len()];
-        padded.extend_from_slice(&bytes);
-        bytes = padded;
-    } else if bytes.len() > len {
-        bytes = bytes[bytes.len() - len..].to_vec();
+    strip_leading_zeros(&mut n);
+    if n.len() > len {
+        return Err(Base22Error::Malformed("payload exceeds declared length"));
     }
+    let mut bytes = vec![0u8; len - n.len()];
+    bytes.extend_from_slice(&n);
     Ok(bytes)
 }
 
-fn num_from_bytes(data: &[u8]) -> u128 {
-    let mut n: u128 = 0;
-    for &b in data {
-        n = (n << 8) | b as u128;
+fn strip_leading_zeros(n: &mut Vec<u8>) {
+    let first = n.iter().position(|&b| b != 0).unwrap_or(n.len());
+    if first > 0 {
+        n.drain(0..first);
     }
-    n
 }
 
-fn num_to_be_bytes(mut n: u128) -> Vec<u8> {
-    if n == 0 {
-        return vec![0];
+fn is_zero(n: &[u8]) -> bool {
+    n.iter().all(|&b| b == 0)
+}
+
+fn divmod_small(n: &mut Vec<u8>, divisor: u32) -> u32 {
+    debug_assert!((1..=255).contains(&divisor));
+    let mut rem: u32 = 0;
+    for b in n.iter_mut() {
+        let cur = (rem << 8) | (*b as u32);
+        *b = (cur / divisor) as u8;
+        rem = cur % divisor;
     }
-    let mut v = Vec::new();
-    while n > 0 {
-        v.push((n & 0xff) as u8);
-        n >>= 8;
+    strip_leading_zeros(n);
+    rem
+}
+
+fn mul_small(n: &mut Vec<u8>, m: u32) {
+    debug_assert!((1..=255).contains(&m));
+    let mut carry: u32 = 0;
+    for b in n.iter_mut().rev() {
+        let prod = (*b as u32) * m + carry;
+        *b = (prod & 0xff) as u8;
+        carry = prod >> 8;
     }
-    v.reverse();
-    v
+    while carry > 0 {
+        n.insert(0, (carry & 0xff) as u8);
+        carry >>= 8;
+    }
+}
+
+fn add_small(n: &mut Vec<u8>, a: u32) {
+    debug_assert!(a < 256);
+    let mut carry = a;
+    for b in n.iter_mut().rev() {
+        let sum = (*b as u32) + carry;
+        *b = (sum & 0xff) as u8;
+        carry = sum >> 8;
+        if carry == 0 {
+            return;
+        }
+    }
+    while carry > 0 {
+        n.insert(0, (carry & 0xff) as u8);
+        carry >>= 8;
+    }
 }
 
 #[cfg(test)]
@@ -156,10 +192,38 @@ mod tests {
     }
 
     #[test]
+    fn all_zeros() {
+        let data = vec![0u8; 8];
+        let enc = encode_base22(&data);
+        assert_eq!(decode_base22(&enc).unwrap(), data);
+    }
+
+    #[test]
+    fn large_payload_roundtrip() {
+        let data: Vec<u8> = (0u8..64).collect();
+        let enc = encode_base22(&data);
+        assert_eq!(decode_base22(&enc).unwrap(), data);
+    }
+
+    #[test]
+    fn very_large_payload_roundtrip() {
+        let data: Vec<u8> = (0..256).map(|i| (i * 7 + 3) as u8).collect();
+        let enc = encode_base22(&data);
+        assert_eq!(decode_base22(&enc).unwrap(), data);
+    }
+
+    #[test]
     fn malformed() {
         assert!(decode_base22("").is_err());
         assert!(decode_base22("B22").is_err());
         assert!(decode_base22("B22X0:").is_err());
         assert!(decode_base22("B221abc:").is_err());
+        assert!(decode_base22("B2210:א").is_err());
+        assert!(decode_base22("XXXX").is_err());
+    }
+
+    #[test]
+    fn invalid_symbol() {
+        assert!(decode_base22("B2212:!!").is_err());
     }
 }
