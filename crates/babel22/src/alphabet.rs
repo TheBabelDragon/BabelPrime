@@ -12,13 +12,8 @@ pub const ALPHABET: [char; ALPHABET_LEN] = [
 ];
 
 /// Final-form letters → non-final equivalents.
-const FINAL_TO_NORMAL: &[(char, char)] = &[
-    ('ך', 'כ'),
-    ('ם', 'מ'),
-    ('ן', 'נ'),
-    ('ף', 'פ'),
-    ('ץ', 'צ'),
-];
+const FINAL_TO_NORMAL: &[(char, char)] =
+    &[('ך', 'כ'), ('ם', 'מ'), ('ן', 'נ'), ('ף', 'פ'), ('ץ', 'צ')];
 
 /// Errors from alphabet operations.
 #[derive(Debug, Error, Clone, PartialEq, Eq)]
@@ -33,19 +28,13 @@ pub enum AlphabetError {
 
 /// Return the symbol at the given 0-based index.
 pub fn symbol_at(index: usize) -> Result<char, AlphabetError> {
-    ALPHABET
-        .get(index)
-        .copied()
-        .ok_or(AlphabetError::IndexOutOfRange(index))
+    ALPHABET.get(index).copied().ok_or(AlphabetError::IndexOutOfRange(index))
 }
 
 /// Return the 0-based index of a (possibly final-form) letter.
 pub fn symbol_index(c: char) -> Result<usize, AlphabetError> {
     let normalized = normalize_final(c);
-    ALPHABET
-        .iter()
-        .position(|&x| x == normalized)
-        .ok_or(AlphabetError::NotInAlphabet(c))
+    ALPHABET.iter().position(|&x| x == normalized).ok_or(AlphabetError::NotInAlphabet(c))
 }
 
 /// Map final-form letters to their non-final counterparts; leave others unchanged.

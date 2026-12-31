@@ -2,60 +2,56 @@
 
 use std::collections::HashMap;
 
-use crate::alphabet::{normalize_final, ALPHABET};
-use crate::angelic::{pair_for, AngelicPair};
+use crate::alphabet::{normalize_final, symbol_index, ALPHABET, ALPHABET_LEN};
 
-/// Count of a single ordered pair.
+/// Frequency of a single alphabet symbol.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairCount {
-    /// The ordered pair.
-    pub pair: AngelicPair,
-    /// How many times it occurred.
+    /// Ordered pair of characters.
+    pub pair: (char, char),
+    /// Occurrence count.
     pub count: usize,
 }
 
-/// Analysis report for a text.
+/// Analysis report for a text sample.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AnalysisReport {
-    /// Frequency of each alphabet symbol (normalized).
-    pub symbol_freq: HashMap<char, usize>,
-    /// Ordered-pair distribution for known letters.
+    /// Per-symbol frequency (index 0..22).
+    pub symbol_freq: [usize; ALPHABET_LEN],
+    /// Ordered pair counts, sorted by count descending then pair ascending.
     pub pair_counts: Vec<PairCount>,
-    /// Total characters examined.
+    /// Total characters examined (including non-alphabet).
     pub total_chars: usize,
-    /// Characters that were alphabet symbols.
+    /// Count of alphabet characters (after final normalization).
     pub alphabet_chars: usize,
 }
 
-/// Analyze symbol frequencies and angelic-pair distribution.
+/// Analyze symbol frequencies and consecutive ordered pairs over alphabet letters only.
 pub fn analyze_symbols(text: &str) -> AnalysisReport {
-    let mut symbol_freq: HashMap<char, usize> = HashMap::new();
-    let mut pair_map: HashMap<AngelicPair, usize> = HashMap::new();
+    let mut symbol_freq = [0usize; ALPHABET_LEN];
+    let mut pair_map: HashMap<(char, char), usize> = HashMap::new();
     let mut alphabet_chars = 0usize;
+    let mut prev: Option<char> = None;
 
     for c in text.chars() {
         let n = normalize_final(c);
-        if ALPHABET.contains(&n) {
-            *symbol_freq.entry(n).or_insert(0) += 1;
+        if let Ok(idx) = symbol_index(n) {
+            symbol_freq[idx] += 1;
             alphabet_chars += 1;
-            if let Ok(pair) = pair_for(n) {
-                *pair_map.entry(pair).or_insert(0) += 1;
+            if let Some(p) = prev {
+                *pair_map.entry((p, ALPHABET[idx])).or_insert(0) += 1;
             }
+            prev = Some(ALPHABET[idx]);
+        } else {
+            prev = None;
         }
     }
 
-    let mut pair_counts: Vec<PairCount> = pair_map
-        .into_iter()
-        .map(|(pair, count)| PairCount { pair, count })
-        .collect();
+    let mut pair_counts: Vec<PairCount> =
+        pair_map.into_iter().map(|(pair, count)| PairCount { pair, count }).collect();
     pair_counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.pair.cmp(&b.pair)));
 
-    AnalysisReport {
-        symbol_freq,
-        pair_counts,
-        total_chars: text.chars().count(),
-        alphabet_chars,
-    }
+    AnalysisReport { symbol_freq, pair_counts, total_chars: text.chars().count(), alphabet_chars }
 }
 
 #[cfg(test)]
@@ -65,23 +61,24 @@ mod tests {
     #[test]
     fn empty() {
         let r = analyze_symbols("");
-        assert_eq!(r.total_chars, 0);
-        assert!(r.symbol_freq.is_empty());
+        assert_eq!(r.alphabet_chars, 0);
+        assert!(r.pair_counts.is_empty());
     }
 
     #[test]
     fn simple_hebrew() {
         let r = analyze_symbols("אבא");
         assert_eq!(r.alphabet_chars, 3);
-        assert_eq!(r.symbol_freq.get(&'א'), Some(&2));
-        assert_eq!(r.symbol_freq.get(&'ב'), Some(&1));
+        assert_eq!(r.symbol_freq[0], 2); // aleph
+        assert_eq!(r.symbol_freq[1], 1); // bet
         assert!(!r.pair_counts.is_empty());
     }
 
     #[test]
     fn ignores_unknown() {
-        let r = analyze_symbols("A1😂");
-        assert_eq!(r.alphabet_chars, 0);
-        assert_eq!(r.total_chars, 3);
+        let r = analyze_symbols("א!ב");
+        assert_eq!(r.alphabet_chars, 2);
+        // pair broken by non-alphabet
+        assert!(r.pair_counts.is_empty() || r.pair_counts.iter().all(|p| p.count == 0));
     }
 }
