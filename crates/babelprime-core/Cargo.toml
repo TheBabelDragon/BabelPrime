@@ -8,6 +8,7 @@ authors.workspace = true
 description = "BabelPrime authoritative computational core – re-exports and high-level entry points"
 
 [dependencies]
+babelprime-challenge = { workspace = true }
 babelprime-arithmetic = { workspace = true }
 babelprime-primality = { workspace = true }
 babelprime-factor = { workspace = true }

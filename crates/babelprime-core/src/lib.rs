@@ -36,6 +36,14 @@ pub use babelprime_truncatable::{
     SequenceIndex, TruncatableClass, TruncatableConfig, TruncatableError, TruncationDirection,
     TruncationStep,
 };
+pub use babelprime_challenge::{
+    build_entry, build_manifest, classic_rsa100, default_registry, find_by_id, load_manifest_path,
+    manifest_to_json, parse_manifest_json, sha256_hex, synthetic_fixtures, validate_modulus,
+    verify_entry_checksum, verify_manifest, ChallengeCategory, ChallengeEntry, ChallengeError,
+    ChallengeManifest, FactorizationCompleteness, PublishedFactors, VerificationState,
+    REGISTRY_FORMAT_VERSION, REGISTRY_SCHEMA_VERSION,
+};
+
 pub use babelprime_verify::{recheck_primality, verify_json, verify_result, VerifyError};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
@@ -61,6 +69,15 @@ mod tests {
         assert!(json.contains("schema_version"));
         let res: FactorizationResult = serde_json::from_str(&json).unwrap();
         assert!(verify_result(&res).is_ok());
+    }
+
+    #[test]
+    fn challenge_registry_default() {
+        let m = default_registry().expect("registry");
+        assert_eq!(m.schema_version, REGISTRY_SCHEMA_VERSION);
+        verify_manifest(&m).unwrap();
+        assert!(find_by_id(&m, "rsa-100").is_some());
+        assert!(!m.challenges.iter().any(|c| c.id.contains("4018")));
     }
 
     #[test]
