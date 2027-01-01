@@ -11,6 +11,7 @@ members = [
     "crates/babelprime-linear-algebra",
     "crates/babelprime-qs",
     "crates/babelprime-truncatable",
+    "crates/babelprime-challenge",
     "crates/babelprime-core",
     "crates/babelprime-api",
     "crates/babelprime-runtime",
@@ -45,6 +46,7 @@ babelprime-curve = { path = "crates/babelprime-curve", version = "0.4.0" }
 babelprime-linear-algebra = { path = "crates/babelprime-linear-algebra", version = "0.4.0" }
 babelprime-qs = { path = "crates/babelprime-qs", version = "0.4.0" }
 babelprime-truncatable = { path = "crates/babelprime-truncatable", version = "0.4.0" }
+babelprime-challenge = { path = "crates/babelprime-challenge", version = "0.4.0" }
 babelprime-core = { path = "crates/babelprime-core", version = "0.4.0" }
 babelprime-runtime = { path = "crates/babelprime-runtime", version = "0.4.0" }
 
